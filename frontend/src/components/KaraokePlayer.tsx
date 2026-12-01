@@ -20,6 +20,14 @@ interface KaraokePlayerProps {
   onTimeUpdate: (time: number) => void;
 }
 
+function splitIntoSubLines(text: string, maxChars = 38): string[] {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return [clean];
+  const words = clean.split(/\s+/);
+  const mid = Math.ceil(words.length / 2);
+  return [words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
+}
+
 export function KaraokePlayer({
   video,
   videoRef,
@@ -37,6 +45,51 @@ export function KaraokePlayer({
   const [currentTime, setCurrentTime] = useState(0);
 
   const lrcLines = useMemo(() => parseLrcLines(lrcContent), [lrcContent]);
+
+  // 60fps smooth time sync while video plays so the red karaoke sweep never stutters
+  useEffect(() => {
+    let rafId: number | null = null;
+
+    const tick = () => {
+      const v = videoRef.current;
+      if (v && !v.paused && !v.ended) {
+        setCurrentTime(v.currentTime);
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    const v = videoRef.current;
+    if (!v) return;
+
+    const onPlay = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(tick);
+    };
+    const onPauseOrEnd = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      setCurrentTime(v.currentTime);
+    };
+
+    if (!v.paused && !v.ended) {
+      rafId = requestAnimationFrame(tick);
+    }
+
+    v.addEventListener('play', onPlay);
+    v.addEventListener('pause', onPauseOrEnd);
+    v.addEventListener('ended', onPauseOrEnd);
+    v.addEventListener('seeked', onPauseOrEnd);
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      v.removeEventListener('play', onPlay);
+      v.removeEventListener('pause', onPauseOrEnd);
+      v.removeEventListener('ended', onPauseOrEnd);
+      v.removeEventListener('seeked', onPauseOrEnd);
+    };
+  }, [videoRef, streamSrc]);
 
   const activeLineIdx = useMemo(() => {
     if (lrcLines.length === 0) return -1;
@@ -118,57 +171,91 @@ export function KaraokePlayer({
             </div>
           )}
 
-          {/* Synced LRC Karaoke Overlay (Classic Karaoke Sweep + Thick Outline) */}
-          {lrcLines.length > 0 && activeLineIdx >= 0 && (() => {
-            const curr = lrcLines[activeLineIdx];
-            const next = lrcLines[activeLineIdx + 1];
-            const lineEnd = next ? Math.min(next.time, curr.time + 8) : curr.time + 5;
-            const duration = Math.max(0.5, lineEnd - curr.time);
-            const sweepPct = Math.min(100, Math.max(0, ((currentTime - curr.time) / duration) * 100));
+          {/* Synced LRC Karaoke Overlay (60fps Alternating Top-Left / Bottom-Right, White -> Red Sweep) */}
+          {lrcLines.length > 0 && (() => {
+            // Before the first line starts, show lines 0 & 1 waiting if within 5s of start
+            const effectiveIdx = activeLineIdx >= 0 ? activeLineIdx : currentTime >= Math.max(0, lrcLines[0].time - 5) ? 0 : -1;
+            if (effectiveIdx < 0) return null;
+
+            const isEvenActive = effectiveIdx % 2 === 0;
+            const topIdx = isEvenActive ? effectiveIdx : effectiveIdx + 1;
+            const bottomIdx = isEvenActive ? effectiveIdx + 1 : effectiveIdx;
+
+            const renderSlot = (lineIdx: number, align: 'left' | 'right') => {
+              const line = lrcLines[lineIdx];
+              if (!line) return <div className="h-9 sm:h-11" />;
+
+              const isActive = lineIdx === activeLineIdx;
+              const nextLine = lrcLines[lineIdx + 1];
+              const lineEnd = nextLine ? Math.min(nextLine.time, line.time + 8) : line.time + 5;
+              const duration = Math.max(0.4, lineEnd - line.time);
+              const overallProgress = isActive
+                ? Math.min(1, Math.max(0, (currentTime - line.time) / duration))
+                : 0;
+
+              const subLines = splitIntoSubLines(line.text, 36);
+              const totalChars = Math.max(1, subLines.reduce((acc, s) => acc + s.length, 0));
+              let charCursor = 0;
+
+              return (
+                <div
+                  className={`flex flex-col gap-0.5 max-w-[92%] ${
+                    align === 'left' ? 'self-start items-start text-left' : 'self-end items-end text-right'
+                  }`}
+                >
+                  {subLines.map((sub, sIdx) => {
+                    const startFrac = charCursor / totalChars;
+                    charCursor += sub.length;
+                    const endFrac = charCursor / totalChars;
+                    const subPct = !isActive
+                      ? 0
+                      : overallProgress <= startFrac
+                      ? 0
+                      : overallProgress >= endFrac
+                      ? 100
+                      : ((overallProgress - startFrac) / Math.max(0.01, endFrac - startFrac)) * 100;
+
+                    return (
+                      <div key={`${lineIdx}-${sIdx}`} className="relative inline-block leading-tight">
+                        {/* Inactive: crisp white with dark indigo outline */}
+                        <span
+                          className="block text-xl sm:text-3xl font-extrabold text-white"
+                          style={{
+                            fontFamily: '"Segoe UI", Arial, sans-serif',
+                            WebkitTextStroke: '4px #1E1042',
+                            paintOrder: 'stroke fill',
+                            textShadow: '0 3px 8px rgba(0,0,0,0.85)',
+                          }}
+                        >
+                          {sub}
+                        </span>
+                        {/* Active sweep: smooth red with crisp white outline */}
+                        {subPct > 0 && (
+                          <span
+                            aria-hidden="true"
+                            className="block text-xl sm:text-3xl font-extrabold text-[#EA2E22] absolute inset-0"
+                            style={{
+                              fontFamily: '"Segoe UI", Arial, sans-serif',
+                              WebkitTextStroke: '3px #FFFFFF',
+                              paintOrder: 'stroke fill',
+                              clipPath: `inset(0 ${100 - subPct}% 0 0)`,
+                              willChange: 'clip-path',
+                            }}
+                          >
+                            {sub}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            };
 
             return (
-              <div className="absolute bottom-14 inset-x-4 flex flex-col items-center text-center pointer-events-none select-none">
-                <div className="relative inline-block max-w-[92%] leading-snug">
-                  {/* Base white outlined text */}
-                  <span
-                    className="block text-xl sm:text-2xl md:text-3xl font-extrabold tracking-wide text-white"
-                    style={{
-                      fontFamily: 'Tahoma, "Segoe UI", sans-serif',
-                      WebkitTextStroke: '2px #091238',
-                      paintOrder: 'stroke fill',
-                      textShadow: '0 3px 8px rgba(0,0,0,0.9), 0 0 2px #091238',
-                    }}
-                  >
-                    {curr.text}
-                  </span>
-                  {/* Sweeping gold karaoke fill */}
-                  <span
-                    aria-hidden="true"
-                    className="block text-xl sm:text-2xl md:text-3xl font-extrabold tracking-wide text-[#FFD700] absolute inset-0"
-                    style={{
-                      fontFamily: 'Tahoma, "Segoe UI", sans-serif',
-                      WebkitTextStroke: '2px #091238',
-                      paintOrder: 'stroke fill',
-                      clipPath: `inset(0 ${100 - sweepPct}% 0 0)`,
-                    }}
-                  >
-                    {curr.text}
-                  </span>
-                </div>
-
-                {next && (
-                  <p
-                    className="text-sm sm:text-lg font-bold text-white/90 mt-1 max-w-[90%]"
-                    style={{
-                      fontFamily: 'Tahoma, "Segoe UI", sans-serif',
-                      WebkitTextStroke: '1.5px #091238',
-                      paintOrder: 'stroke fill',
-                      textShadow: '0 2px 6px rgba(0,0,0,0.85)',
-                    }}
-                  >
-                    {next.text}
-                  </p>
-                )}
+              <div className="absolute bottom-14 sm:bottom-16 inset-x-[6%] flex flex-col gap-1.5 pointer-events-none select-none">
+                {renderSlot(topIdx, 'left')}
+                {renderSlot(bottomIdx, 'right')}
               </div>
             );
           })()}

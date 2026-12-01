@@ -59,12 +59,25 @@ function formatAssTime(seconds: number): string {
   return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
 }
 
+function wrapKaraokeLine(text: string, maxChars = 44): string {
+  const clean = text.replace(/\{|\}/g, '').trim();
+  if (clean.length <= maxChars) return clean;
+  const words = clean.split(/\s+/);
+  const mid = Math.ceil(words.length / 2);
+  return `${words.slice(0, mid).join(' ')}\\N${words.slice(mid).join(' ')}`;
+}
+
 export function lrcToAss(lrcContent: string, trimStart = 0, aspectRatio: '16:9' | '9:16' = '16:9'): string {
   const parsed = parseLrc(lrcContent);
   const playResX = aspectRatio === '9:16' ? 1080 : 1920;
   const playResY = aspectRatio === '9:16' ? 1920 : 1080;
-  const fontSize = aspectRatio === '9:16' ? 60 : 74;
-  const marginV = aspectRatio === '9:16' ? 300 : 105;
+  const fontSize = aspectRatio === '9:16' ? 58 : 74;
+  const marginSide = aspectRatio === '9:16' ? 70 : 130;
+  // Staggered 2-line Karaoke:
+  // Even lines -> Top-Left (Alignment=1), Odd lines -> Bottom-Right (Alignment=3)
+  // Inactive = White (&H00FFFFFF), Active sweep = Red (&H00222EEA in BGR)
+  const marginVBottom = aspectRatio === '9:16' ? 230 : 90;
+  const marginVTop = marginVBottom + Math.round(fontSize * 1.3);
 
   const header = `[Script Info]
 ScriptType: v4.00+
@@ -75,7 +88,8 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Karaoke,Tahoma,${fontSize},&H0000D7FF,&H00FFFFFF,&H00381006,&H90000000,-1,0,0,0,100,100,0.5,0,1,4.5,2.5,2,60,60,${marginV},1
+Style: KaraokeTop,Arial,${fontSize},&H00222EEA,&H00FFFFFF,&H0042101E,&H88000000,-1,0,0,0,100,100,0.4,0,1,5,3,1,${marginSide},${marginSide},${marginVTop},1
+Style: KaraokeBottom,Arial,${fontSize},&H00222EEA,&H00FFFFFF,&H0042101E,&H88000000,-1,0,0,0,100,100,0.4,0,1,5,3,3,${marginSide},${marginSide},${marginVBottom},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -84,16 +98,31 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
   const events: string[] = [];
   for (let i = 0; i < parsed.length; i++) {
     const curr = parsed[i];
+    const prev = parsed[i - 1];
     const next = parsed[i + 1];
+
     const startSec = curr.time - trimStart;
     const endSec = (next ? Math.min(next.time, curr.time + 8) : curr.time + 5) - trimStart;
     if (endSec <= 0) continue;
 
+    const style = i % 2 === 0 ? 'KaraokeTop' : 'KaraokeBottom';
     const clampedStart = Math.max(0, startSec);
+    const waitStart = prev
+      ? Math.max(0, prev.time - trimStart)
+      : Math.max(0, clampedStart - 4);
     const durCs = Math.max(10, Math.round((endSec - clampedStart) * 100));
-    const safeText = curr.text.replace(/\{|\}/g, '');
+    const safeText = wrapKaraokeLine(curr.text);
+
+    // Waiting state (pure white before this line's turn)
+    if (clampedStart > waitStart + 0.05) {
+      events.push(
+        `Dialogue: 0,${formatAssTime(waitStart)},${formatAssTime(clampedStart)},${style},,0,0,0,,{\\k0}${safeText}`
+      );
+    }
+
+    // Active state (smooth white -> red sweep)
     events.push(
-      `Dialogue: 0,${formatAssTime(clampedStart)},${formatAssTime(endSec)},Karaoke,,0,0,0,,{\\kf${durCs}}${safeText}`
+      `Dialogue: 0,${formatAssTime(clampedStart)},${formatAssTime(endSec)},${style},,0,0,0,,{\\kf${durCs}}${safeText}`
     );
   }
 
