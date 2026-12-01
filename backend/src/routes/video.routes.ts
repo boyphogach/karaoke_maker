@@ -134,9 +134,13 @@ router.get('/separate/:jobId/events', (req, res) => {
   }
 
   res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'close');
   res.flushHeaders();
+
+  // SSE comment keeps idle streams alive: proxies drop them after ~90s of silence.
+  const heartbeat = setInterval(() => res.write(': ping\n\n'), 15000);
+  res.on('close', () => clearInterval(heartbeat));
 
   const send = (data: unknown) => {
     res.write(`data: ${JSON.stringify(data)}\n\n`);
@@ -185,9 +189,13 @@ router.get('/transcribe/:jobId/events', (req, res) => {
   }
 
   res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'close');
   res.flushHeaders();
+
+  // SSE comment keeps idle streams alive: proxies drop them after ~90s of silence.
+  const heartbeat = setInterval(() => res.write(': ping\n\n'), 15000);
+  res.on('close', () => clearInterval(heartbeat));
 
   const send = (data: unknown) => {
     res.write(`data: ${JSON.stringify(data)}\n\n`);
