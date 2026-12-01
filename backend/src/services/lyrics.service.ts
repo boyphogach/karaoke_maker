@@ -1,6 +1,12 @@
+export interface LrcWord {
+  time: number; // seconds
+  text: string;
+}
+
 export interface LrcLine {
   time: number; // seconds
   text: string;
+  words?: LrcWord[];
 }
 
 export interface LrclibResult {
@@ -29,21 +35,46 @@ export async function searchSyncedLyrics(query: string): Promise<LrclibResult[]>
   return data.filter((item) => Boolean(item.syncedLyrics)).slice(0, 10);
 }
 
+function parseWordTagTime(minStr: string, secStr: string, msStr = '0'): number {
+  const min = Number(minStr);
+  const sec = Number(secStr);
+  const ms = Number(msStr.padEnd(3, '0').slice(0, 3));
+  return min * 60 + sec + ms / 1000;
+}
+
 export function parseLrc(lrcContent: string): LrcLine[] {
   const lines: LrcLine[] = [];
   const regex = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)/;
+  const wordRegex = /<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)/g;
 
   for (const rawLine of lrcContent.split(/\r?\n/)) {
     const match = rawLine.match(regex);
     if (!match) continue;
-    const min = Number(match[1]);
-    const sec = Number(match[2]);
-    const msStr = (match[3] || '0').padEnd(3, '0').slice(0, 3);
-    const ms = Number(msStr);
-    const time = min * 60 + sec + ms / 1000;
-    const text = match[4].trim();
-    if (text) {
-      lines.push({ time, text });
+    const time = parseWordTagTime(match[1], match[2], match[3]);
+    const body = match[4].trim();
+    if (!body) continue;
+
+    const words: LrcWord[] = [];
+    let wMatch: RegExpExecArray | null;
+    wordRegex.lastIndex = 0;
+    while ((wMatch = wordRegex.exec(body)) !== null) {
+      const wTime = parseWordTagTime(wMatch[1], wMatch[2], wMatch[3]);
+      const wText = wMatch[4].trim();
+      if (wText) {
+        words.push({ time: wTime, text: wText });
+      }
+    }
+
+    const plainText = words.length > 0
+      ? words.map((w) => w.text).join(' ')
+      : body.replace(/<\d{1,2}:\d{2}(?:\.\d{1,3})?>/g, '').trim();
+
+    if (plainText) {
+      lines.push({
+        time,
+        text: plainText,
+        words: words.length > 0 ? words : undefined,
+      });
     }
   }
 
@@ -65,6 +96,44 @@ function wrapKaraokeLine(text: string, maxChars = 44): string {
   const words = clean.split(/\s+/);
   const mid = Math.ceil(words.length / 2);
   return `${words.slice(0, mid).join(' ')}\\N${words.slice(mid).join(' ')}`;
+}
+
+function buildAssKaraokePayload(line: LrcLine, clampedEnd: number, trimStart: number): string {
+  const words = line.words;
+  if (!words || words.length === 0) {
+    const clampedStart = Math.max(0, line.time - trimStart);
+    const durCs = Math.max(10, Math.round((clampedEnd - clampedStart) * 100));
+    return `{\\kf${durCs}}${wrapKaraokeLine(line.text)}`;
+  }
+
+  const totalLen = words.reduce((acc, w) => acc + w.text.length + 1, 0);
+  const splitAtChar = totalLen > 44 ? Math.ceil(totalLen / 2) : Infinity;
+  let runningChars = 0;
+  let insertedBreak = false;
+
+  const parts: string[] = [];
+  for (let idx = 0; idx < words.length; idx++) {
+    const w = words[idx];
+    const nextW = words[idx + 1];
+    const wStart = Math.max(0, w.time - trimStart);
+    const wEnd = nextW
+      ? Math.max(wStart + 0.08, nextW.time - trimStart)
+      : Math.max(wStart + 0.2, clampedEnd);
+
+    const durCs = Math.max(8, Math.round((wEnd - wStart) * 100));
+    const safeWord = w.text.replace(/\{|\}/g, '');
+
+    let suffix = idx < words.length - 1 ? ' ' : '';
+    runningChars += safeWord.length + 1;
+    if (!insertedBreak && runningChars >= splitAtChar && idx < words.length - 1) {
+      suffix = '\\N';
+      insertedBreak = true;
+    }
+
+    parts.push(`{\\kf${durCs}}${safeWord}${suffix}`);
+  }
+
+  return parts.join('');
 }
 
 export function lrcToAss(lrcContent: string, trimStart = 0, aspectRatio: '16:9' | '9:16' = '16:9'): string {
@@ -110,19 +179,19 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     const waitStart = prev
       ? Math.max(0, prev.time - trimStart)
       : Math.max(0, clampedStart - 4);
-    const durCs = Math.max(10, Math.round((endSec - clampedStart) * 100));
-    const safeText = wrapKaraokeLine(curr.text);
+    const plainWrapped = wrapKaraokeLine(curr.text);
 
     // Waiting state (pure white before this line's turn)
     if (clampedStart > waitStart + 0.05) {
       events.push(
-        `Dialogue: 0,${formatAssTime(waitStart)},${formatAssTime(clampedStart)},${style},,0,0,0,,{\\k0}${safeText}`
+        `Dialogue: 0,${formatAssTime(waitStart)},${formatAssTime(clampedStart)},${style},,0,0,0,,{\\k0}${plainWrapped}`
       );
     }
 
-    // Active state (smooth white -> red sweep)
+    // Active state (smooth word-by-word or line white -> red sweep)
+    const activePayload = buildAssKaraokePayload(curr, endSec, trimStart);
     events.push(
-      `Dialogue: 0,${formatAssTime(clampedStart)},${formatAssTime(endSec)},${style},,0,0,0,,{\\kf${durCs}}${safeText}`
+      `Dialogue: 0,${formatAssTime(clampedStart)},${formatAssTime(endSec)},${style},,0,0,0,,${activePayload}`
     );
   }
 

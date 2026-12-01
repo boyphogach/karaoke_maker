@@ -28,6 +28,46 @@ function splitIntoSubLines(text: string, maxChars = 38): string[] {
   return [words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
 }
 
+function computeLineSweepProgress(
+  line: { time: number; text: string; words?: { time: number; text: string }[] },
+  lineEnd: number,
+  currentTime: number
+): number {
+  if (currentTime <= line.time) return 0;
+  if (currentTime >= lineEnd) return 1;
+
+  const words = line.words;
+  if (!words || words.length === 0) {
+    const duration = Math.max(0.4, lineEnd - line.time);
+    return Math.min(1, Math.max(0, (currentTime - line.time) / duration));
+  }
+
+  const totalChars = Math.max(
+    1,
+    words.reduce((acc, w, idx) => acc + w.text.length + (idx < words.length - 1 ? 1 : 0), 0)
+  );
+
+  let charsBefore = 0;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const nextW = words[i + 1];
+    const wStart = w.time;
+    const wEnd = nextW ? Math.max(wStart + 0.06, nextW.time) : Math.max(wStart + 0.2, lineEnd);
+    const wChars = w.text.length + (i < words.length - 1 ? 1 : 0);
+
+    if (currentTime < wStart) {
+      return charsBefore / totalChars;
+    }
+    if (currentTime <= wEnd) {
+      const wFrac = (currentTime - wStart) / Math.max(0.05, wEnd - wStart);
+      return (charsBefore + wChars * wFrac) / totalChars;
+    }
+    charsBefore += wChars;
+  }
+
+  return 1;
+}
+
 export function KaraokePlayer({
   video,
   videoRef,
@@ -188,9 +228,8 @@ export function KaraokePlayer({
               const isActive = lineIdx === activeLineIdx;
               const nextLine = lrcLines[lineIdx + 1];
               const lineEnd = nextLine ? Math.min(nextLine.time, line.time + 8) : line.time + 5;
-              const duration = Math.max(0.4, lineEnd - line.time);
               const overallProgress = isActive
-                ? Math.min(1, Math.max(0, (currentTime - line.time) / duration))
+                ? computeLineSweepProgress(line, lineEnd, currentTime)
                 : 0;
 
               const subLines = splitIntoSubLines(line.text, 36);

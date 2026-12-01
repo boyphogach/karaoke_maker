@@ -50,12 +50,21 @@ export async function checkDemucsAvailable(): Promise<boolean> {
   return res.code === 0;
 }
 
+export async function checkAudioSeparatorAvailable(): Promise<boolean> {
+  const res = await runProcess('python', ['-c', 'import audio_separator']);
+  return res.code === 0;
+}
+
 export async function checkWhisperAvailable(): Promise<boolean> {
   const res = await runProcess('python', ['-c', 'import whisper']);
   return res.code === 0;
 }
 
-export function startVocalRemovalJob(videoId: string): StemJob {
+export function startVocalRemovalJob(
+  videoId: string,
+  engine: 'demucs' | 'mdx' = 'demucs',
+  force = false
+): StemJob {
   ensureStorageDirs();
   const video = getCachedVideo(videoId);
   if (!video) {
@@ -68,24 +77,28 @@ export function startVocalRemovalJob(videoId: string): StemJob {
     videoId,
     status: 'queued',
     progress: 0,
-    message: 'Đang chuẩn bị tách giọng AI...',
+    message:
+      engine === 'mdx'
+        ? 'Đang chuẩn bị tách giọng AI (UVR / MDX-Net)...'
+        : 'Đang chuẩn bị tách giọng AI (Demucs)...',
   };
   stemJobs.set(jobId, job);
 
-  void processVocalRemoval(jobId, video.id, video.filePath);
+  void processVocalRemoval(jobId, video.id, video.filePath, engine, force);
   return job;
 }
 
 async function processVocalRemoval(
   jobId: string,
   videoId: string,
-  videoPath: string
+  videoPath: string,
+  engine: 'demucs' | 'mdx',
+  force: boolean
 ): Promise<void> {
   const outDir = path.join(STEMS_DIR, videoId);
   const finalBeat = path.join(outDir, 'no_vocals.wav');
-  const finalVocals = path.join(outDir, 'vocals.wav');
 
-  if (fs.existsSync(finalBeat)) {
+  if (!force && fs.existsSync(finalBeat)) {
     updateStemJob(jobId, {
       status: 'done',
       progress: 100,
@@ -96,11 +109,20 @@ async function processVocalRemoval(
 
   try {
     fs.mkdirSync(outDir, { recursive: true });
-    const hasDemucs = await checkDemucsAvailable();
-    if (!hasDemucs) {
-      throw new Error(
-        'Chưa cài đặt Demucs (Python). Hãy chạy: pip install demucs'
-      );
+    if (engine === 'mdx') {
+      const hasMdx = await checkAudioSeparatorAvailable();
+      if (!hasMdx) {
+        throw new Error(
+          'Chưa cài đặt audio-separator (Python). Hãy chạy: pip install "audio-separator[cpu]"'
+        );
+      }
+    } else {
+      const hasDemucs = await checkDemucsAvailable();
+      if (!hasDemucs) {
+        throw new Error(
+          'Chưa cài đặt Demucs (Python). Hãy chạy: pip install demucs soundfile'
+        );
+      }
     }
 
     updateStemJob(jobId, {
@@ -129,10 +151,15 @@ async function processVocalRemoval(
 
     updateStemJob(jobId, {
       progress: 25,
-      message: 'AI Demucs đang tách giọng ca sĩ (có thể mất 1-3 phút trên CPU)...',
+      message:
+        engine === 'mdx'
+          ? 'UVR / MDX-Net đang tách giọng ca sĩ (lần đầu tải model ~70MB)...'
+          : 'AI Demucs đang tách giọng ca sĩ (có thể mất 1-3 phút trên CPU)...',
     });
 
-    const scriptPath = path.resolve(process.cwd(), 'scripts', 'separate_vocals.py');
+    const scriptFile =
+      engine === 'mdx' ? 'separate_vocals_mdx.py' : 'separate_vocals.py';
+    const scriptPath = path.resolve(process.cwd(), 'scripts', scriptFile);
     await new Promise<void>((resolve, reject) => {
       const proc = spawn(
         'python',
@@ -148,6 +175,17 @@ async function processVocalRemoval(
         }
       );
       let stderrBuf = '';
+      proc.stdout.on('data', (chunk) => {
+        const lines = chunk.toString().split(/\r?\n/);
+        for (const line of lines) {
+          if (line.startsWith('STATUS:')) {
+            updateStemJob(jobId, {
+              progress: 50,
+              message: line.replace('STATUS:', '').trim(),
+            });
+          }
+        }
+      });
       proc.stderr.on('data', (chunk) => {
         const text = chunk.toString();
         stderrBuf = (stderrBuf + text).slice(-2500);
@@ -156,13 +194,16 @@ async function processVocalRemoval(
           const pct = Math.min(95, 25 + Math.round(Number(pctMatch[1]) * 0.7));
           updateStemJob(jobId, {
             progress: pct,
-            message: `AI Demucs đang tách giọng (${pctMatch[1]}%)...`,
+            message:
+              engine === 'mdx'
+                ? `UVR / MDX-Net đang tách giọng (${pctMatch[1]}%)...`
+                : `AI Demucs đang tách giọng (${pctMatch[1]}%)...`,
           });
         }
       });
       proc.on('close', (code) => {
         if (code === 0 && fs.existsSync(finalBeat)) resolve();
-        else reject(new Error(`Demucs thất bại (code ${code}): ${stderrBuf.slice(-600)}`));
+        else reject(new Error(`${engine === 'mdx' ? 'MDX-Net' : 'Demucs'} thất bại (code ${code}): ${stderrBuf.slice(-600)}`));
       });
       proc.on('error', (err) => reject(err));
     });

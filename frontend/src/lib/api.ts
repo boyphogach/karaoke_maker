@@ -33,17 +33,26 @@ export async function loadYoutubeVideo(url: string): Promise<LoadedVideo> {
 
 export async function getAiStatus(): Promise<{
   demucsAvailable: boolean;
+  audioSeparatorAvailable: boolean;
   whisperAvailable: boolean;
 }> {
   const res = await fetch(`${API_BASE}/api/videos/ai-status`);
-  return handleJson<{ demucsAvailable: boolean; whisperAvailable: boolean }>(res);
+  return handleJson<{
+    demucsAvailable: boolean;
+    audioSeparatorAvailable: boolean;
+    whisperAvailable: boolean;
+  }>(res);
 }
 
 export async function startVocalSeparation(
-  videoId: string
+  videoId: string,
+  engine: 'demucs' | 'mdx' = 'demucs',
+  force = false
 ): Promise<{ jobId: string }> {
   const res = await fetch(`${API_BASE}/api/videos/${videoId}/separate`, {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engine, force }),
   });
   return handleJson<{ jobId: string }>(res);
 }

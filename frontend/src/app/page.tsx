@@ -40,6 +40,7 @@ export default function HomePage() {
   const [history, setHistory] = useState<SongHistoryItem[]>([]);
   const [savedProfile, setSavedProfile] = useState<VocalProfile | null>(null);
   const [demucsAvailable, setDemucsAvailable] = useState(false);
+  const [audioSeparatorAvailable, setAudioSeparatorAvailable] = useState(false);
   const [whisperAvailable, setWhisperAvailable] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -51,6 +52,7 @@ export default function HomePage() {
     void getAiStatus()
       .then((res) => {
         setDemucsAvailable(res.demucsAvailable);
+        setAudioSeparatorAvailable(res.audioSeparatorAvailable);
         setWhisperAvailable(res.whisperAvailable);
       })
       .catch(() => {});
@@ -212,6 +214,7 @@ export default function HomePage() {
               <KaraokeCreatorPanel
                 video={video}
                 demucsAvailable={demucsAvailable}
+                audioSeparatorAvailable={audioSeparatorAvailable}
                 whisperAvailable={whisperAvailable}
                 useVocalRemoved={useVocalRemoved}
                 onToggleVocalRemoved={setUseVocalRemoved}

@@ -16,6 +16,7 @@ import type { JobProgressEvent, LoadedVideo, LrclibResult } from '@/types';
 interface KaraokeCreatorPanelProps {
   video: LoadedVideo;
   demucsAvailable: boolean;
+  audioSeparatorAvailable: boolean;
   whisperAvailable: boolean;
   useVocalRemoved: boolean;
   onToggleVocalRemoved: (val: boolean) => void;
@@ -27,6 +28,7 @@ interface KaraokeCreatorPanelProps {
 export function KaraokeCreatorPanel({
   video,
   demucsAvailable,
+  audioSeparatorAvailable,
   whisperAvailable,
   useVocalRemoved,
   onToggleVocalRemoved,
@@ -34,6 +36,7 @@ export function KaraokeCreatorPanel({
   lrcContent,
   onLrcChange,
 }: KaraokeCreatorPanelProps) {
+  const [stemEngine, setStemEngine] = useState<'demucs' | 'mdx'>('demucs');
   const [stemJob, setStemJob] = useState<JobProgressEvent | null>(null);
   const [stemError, setStemError] = useState<string | null>(null);
 
@@ -48,10 +51,11 @@ export function KaraokeCreatorPanel({
   const [searchingLyrics, setSearchingLyrics] = useState(false);
   const [lyricError, setLyricError] = useState<string | null>(null);
 
-  const handleSeparateVocals = async () => {
+  const handleSeparateVocals = async (force = false) => {
     setStemError(null);
+    setStemJob(null);
     try {
-      const { jobId } = await startVocalSeparation(video.id);
+      const { jobId } = await startVocalSeparation(video.id, stemEngine, force);
       const es = new EventSource(`${API_BASE}/api/videos/separate/${jobId}/events`);
       es.onmessage = (e) => {
         const data = JSON.parse(e.data) as JobProgressEvent;
@@ -160,52 +164,109 @@ export function KaraokeCreatorPanel({
         </div>
 
         <p className="text-xs text-[#94A3B8] mb-3">
-          Nếu video là MV hoặc Lyric Video còn giọng ca sĩ, dùng AI Demucs để tách bỏ giọng hát và giữ lại nhạc beat.
+          Nếu video là MV hoặc Lyric Video còn giọng ca sĩ, chọn AI tách bỏ giọng hát và giữ lại nhạc beat.
         </p>
 
-        {!video.hasVocalRemoved ? (
-          <div className="space-y-2.5">
-            <button
-              type="button"
-              onClick={handleSeparateVocals}
-              disabled={isSeparating || !demucsAvailable}
-              className="w-full h-11 px-4 rounded-lg bg-[#4338CA] hover:bg-[#3730A3] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
-            >
-              {isSeparating ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>{stemJob?.message || 'Đang tách giọng...'}</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  <span>Tách giọng ca sĩ bằng AI (Demucs)</span>
-                </>
-              )}
-            </button>
+        <div className="mb-3">
+          <label className="block text-[11px] text-[#94A3B8] mb-1">
+            Bộ tách giọng AI (Engine)
+          </label>
+          <select
+            value={stemEngine}
+            onChange={(e) => setStemEngine(e.target.value as 'demucs' | 'mdx')}
+            aria-label="Chọn bộ tách giọng AI"
+            className="w-full h-9 px-2.5 rounded-lg bg-[#0F0F23] border border-[#312E81] text-xs text-[#F8FAFC]"
+          >
+            <option value="demucs">Demucs (htdemucs — Ổn định, cân bằng nhạc cụ)</option>
+            <option value="mdx">UVR / MDX-Net (audio-separator — Liveshow sạch hơn)</option>
+          </select>
+        </div>
 
-            {!demucsAvailable && (
-              <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg p-2.5">
-                Máy chưa cài <code>demucs</code>. Mở terminal chạy: <code>pip install demucs</code> để kích hoạt tách giọng AI.
-              </p>
-            )}
+        {(() => {
+          const engineReady =
+            stemEngine === 'mdx' ? audioSeparatorAvailable : demucsAvailable;
 
-            {isSeparating && stemJob && (
-              <div className="w-full bg-[#0F0F23] rounded-full h-2 overflow-hidden">
-                <div
-                  className="bg-[#22C55E] h-full transition-all duration-300"
-                  style={{ width: `${stemJob.progress}%` }}
-                />
+          if (!video.hasVocalRemoved) {
+            return (
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleSeparateVocals(false)}
+                  disabled={isSeparating || !engineReady}
+                  className="w-full h-11 px-4 rounded-lg bg-[#4338CA] hover:bg-[#3730A3] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
+                >
+                  {isSeparating ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>{stemJob?.message || 'Đang tách giọng...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4" />
+                      <span>
+                        {stemEngine === 'mdx'
+                          ? 'Tách giọng bằng UVR / MDX-Net'
+                          : 'Tách giọng bằng AI (Demucs)'}
+                      </span>
+                    </>
+                  )}
+                </button>
+
+                {!engineReady && (
+                  <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg p-2.5">
+                    {stemEngine === 'mdx' ? (
+                      <>
+                        Máy chưa cài <code>audio-separator</code>. Chạy: <code>pip install &quot;audio-separator[cpu]&quot;</code>
+                      </>
+                    ) : (
+                      <>
+                        Máy chưa cài <code>demucs</code>. Chạy: <code>pip install demucs soundfile</code>
+                      </>
+                    )}
+                  </p>
+                )}
+
+                {isSeparating && stemJob && (
+                  <div className="w-full bg-[#0F0F23] rounded-full h-2 overflow-hidden">
+                    <div
+                      className="bg-[#22C55E] h-full transition-all duration-300"
+                      style={{ width: `${stemJob.progress}%` }}
+                    />
+                  </div>
+                )}
+
+                {stemError && <p className="text-xs text-[#EF4444]">{stemError}</p>}
               </div>
-            )}
+            );
+          }
 
-            {stemError && <p className="text-xs text-[#EF4444]">{stemError}</p>}
-          </div>
-        ) : (
-          <div className="p-3 rounded-lg bg-[#22C55E]/10 border border-[#22C55E]/40 text-xs text-[#F8FAFC]">
-            Đã tách giọng AI thành công! Bật checkbox <strong>Dùng bản Beat AI</strong> ở trên để nghe thử và xuất video không còn giọng ca sĩ.
-          </div>
-        )}
+          return (
+            <div className="space-y-2">
+              <div className="p-3 rounded-lg bg-[#22C55E]/10 border border-[#22C55E]/40 text-xs text-[#F8FAFC] flex items-center justify-between gap-2">
+                <span>
+                  Đã có bản Beat AI! Bật <strong>Dùng bản Beat AI</strong> ở trên để nghe thử &amp; xuất MP4.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleSeparateVocals(true)}
+                  disabled={isSeparating || !engineReady}
+                  className="px-2.5 py-1.5 rounded bg-[#27273B] hover:bg-[#312E81] text-[#F8FAFC] text-[11px] shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  {isSeparating ? 'Đang tách...' : 'Tách lại'}
+                </button>
+              </div>
+              {isSeparating && stemJob && (
+                <div className="w-full bg-[#0F0F23] rounded-full h-2 overflow-hidden">
+                  <div
+                    className="bg-[#22C55E] h-full transition-all duration-300"
+                    style={{ width: `${stemJob.progress}%` }}
+                  />
+                </div>
+              )}
+              {stemError && <p className="text-xs text-[#EF4444]">{stemError}</p>}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Synced Lyrics (.lrc) */}

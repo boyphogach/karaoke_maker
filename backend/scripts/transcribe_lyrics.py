@@ -21,20 +21,29 @@ if hasattr(whisper.model, "MultiHeadAttention"):
     whisper.model.MultiHeadAttention.use_sdpa = False
 
 
-def format_lrc_time(seconds: float) -> str:
+def format_lrc_time(seconds: float, word_tag: bool = False) -> str:
     s = max(0.0, float(seconds))
     mins = int(s // 60)
     secs = s % 60
+    if word_tag:
+        return f"<{mins:02d}:{secs:05.2f}>"
     return f"[{mins:02d}:{secs:05.2f}]"
 
 
 def normalize_token(token: str) -> str:
-    # Lowercase, strip punctuation, and normalize Vietnamese accents for robust fuzzy matching
     t = token.lower().strip()
     t = re.sub(r"[^\w\s]", "", t)
     t = unicodedata.normalize("NFD", t)
     t = "".join(ch for ch in t if unicodedata.category(ch) != "Mn")
     return t.replace("đ", "d")
+
+
+def format_elrc_line(words_with_time: list[tuple[float, str]]) -> str:
+    if not words_with_time:
+        return ""
+    line_start = words_with_time[0][0]
+    parts = [f"{format_lrc_time(t, word_tag=True)}{txt}" for t, txt in words_with_time]
+    return f"{format_lrc_time(line_start)}{' '.join(parts)}"
 
 
 def words_to_karaoke_lines(
@@ -60,28 +69,35 @@ def words_to_karaoke_lines(
                 prev_end = float(chunk[-1].get("end", chunk[-1]["start"]))
                 curr_start = float(w["start"])
                 if len(chunk) >= max_words or (curr_start - prev_end) > pause_sec:
-                    line_start = float(chunk[0]["start"])
-                    line_text = " ".join((x.get("word") or "").strip() for x in chunk)
-                    lrc_lines.append(f"{format_lrc_time(line_start)}{line_text}")
+                    elrc = format_elrc_line(
+                        [(float(x["start"]), (x.get("word") or "").strip()) for x in chunk]
+                    )
+                    if elrc:
+                        lrc_lines.append(elrc)
                     chunk = []
 
             chunk.append(w)
 
         if chunk:
-            line_start = float(chunk[0]["start"])
-            line_text = " ".join((x.get("word") or "").strip() for x in chunk)
-            lrc_lines.append(f"{format_lrc_time(line_start)}{line_text}")
+            elrc = format_elrc_line(
+                [(float(x["start"]), (x.get("word") or "").strip()) for x in chunk]
+            )
+            if elrc:
+                lrc_lines.append(elrc)
 
     return lrc_lines
 
 
 def align_reference_lyrics(reference_text: str, segments: list[dict]) -> list[str]:
-    # Strip any accidental [mm:ss.xx] tags if user pasted an existing LRC
-    raw_lines = [
-        re.sub(r"^\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]\s*", "", ln).strip()
-        for ln in reference_text.splitlines()
-    ]
-    lines = [ln for ln in raw_lines if ln]
+    # Strip any existing [mm:ss.xx] or <mm:ss.xx> tags
+    raw_lines = []
+    for ln in reference_text.splitlines():
+        cleaned = re.sub(r"^\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]\s*", "", ln)
+        cleaned = re.sub(r"<\d{1,2}:\d{2}(?:\.\d{1,3})?>", "", cleaned).strip()
+        if cleaned:
+            raw_lines.append(cleaned)
+
+    lines = raw_lines
     if not lines:
         return words_to_karaoke_lines(segments)
 
@@ -107,17 +123,22 @@ def align_reference_lyrics(reference_text: str, segments: list[dict]) -> list[st
     if not whisper_words:
         return [f"{format_lrc_time(i * 4.0)}{ln}" for i, ln in enumerate(lines)]
 
-    # Flatten user reference words with line index
-    ref_words: list[tuple[str, int]] = []
-    line_first_word_idx: dict[int, int] = {}
+    # Flatten user reference words: (normalized, line_idx, original_word)
+    ref_words: list[tuple[str, int, str]] = []
+    line_word_ranges: dict[int, tuple[int, int]] = {}
     for line_idx, ln in enumerate(lines):
-        toks = [normalize_token(t) for t in ln.split()]
-        toks = [t for t in toks if t]
-        if not toks:
-            continue
-        line_first_word_idx[line_idx] = len(ref_words)
-        for tok in toks:
-            ref_words.append((tok, line_idx))
+        orig_tokens = [t for t in ln.split() if t.strip()]
+        start_idx = len(ref_words)
+        for tok in orig_tokens:
+            norm = normalize_token(tok)
+            if norm:
+                ref_words.append((norm, line_idx, tok))
+            elif ref_words:
+                # Attach punctuation-only token to previous word
+                prev_n, prev_l, prev_o = ref_words[-1]
+                ref_words[-1] = (prev_n, prev_l, prev_o + tok)
+        if len(ref_words) > start_idx:
+            line_word_ranges[line_idx] = (start_idx, len(ref_words))
 
     if not ref_words:
         return words_to_karaoke_lines(segments)
@@ -126,69 +147,57 @@ def align_reference_lyrics(reference_text: str, segments: list[dict]) -> list[st
     wh_seq = [x[0] for x in whisper_words]
 
     matcher = difflib.SequenceMatcher(None, ref_seq, wh_seq, autojunk=False)
-    word_times: dict[int, float] = {}
+    word_times: list[float | None] = [None] * len(ref_words)
     for block in matcher.get_matching_blocks():
         for k in range(block.size):
             r_idx = block.a + k
             w_idx = block.b + k
             word_times[r_idx] = whisper_words[w_idx][1]
 
-    # Determine start time for each line from matched words or interpolation
-    line_times: list[float | None] = [None] * len(lines)
-    for line_idx in range(len(lines)):
-        start_w = line_first_word_idx.get(line_idx)
-        if start_w is None:
-            continue
-        # Find earliest matched word in this line
-        end_w = line_first_word_idx.get(line_idx + 1, len(ref_words))
-        matched_in_line = [
-            (w_i, word_times[w_i])
-            for w_i in range(start_w, end_w)
-            if w_i in word_times
-        ]
-        if matched_in_line:
-            first_w_i, first_t = matched_in_line[0]
-            # Back-estimate slightly if first matched word isn't the 1st word of line
-            offset = (first_w_i - start_w) * 0.35
-            line_times[line_idx] = max(0.0, first_t - offset)
-
-    # Interpolate any unmatched lines monotonically
-    total_audio_end = whisper_words[-1][2]
+    # Interpolate unmatched words monotonically across the whole song
+    known_word_indices = [i for i, t in enumerate(word_times) if t is not None]
     total_audio_start = whisper_words[0][1]
+    total_audio_end = whisper_words[-1][2]
 
-    known_indices = [i for i, t in enumerate(line_times) if t is not None]
-    if not known_indices:
+    if not known_word_indices:
         span = max(1.0, total_audio_end - total_audio_start)
-        step = span / len(lines)
-        return [
-            f"{format_lrc_time(total_audio_start + i * step)}{ln}"
-            for i, ln in enumerate(lines)
-        ]
+        step = span / len(ref_words)
+        for i in range(len(ref_words)):
+            word_times[i] = total_audio_start + i * step
+    else:
+        for i in range(len(ref_words)):
+            if word_times[i] is not None:
+                continue
+            prev_k = [k for k in known_word_indices if k < i]
+            next_k = [k for k in known_word_indices if k > i]
+            if prev_k and next_k:
+                p = prev_k[-1]
+                n = next_k[0]
+                ratio = (i - p) / (n - p)
+                word_times[i] = word_times[p] + ratio * (word_times[n] - word_times[p])  # type: ignore[operator]
+            elif next_k:
+                n = next_k[0]
+                word_times[i] = max(0.0, word_times[n] - (n - i) * 0.4)  # type: ignore[operator]
+            else:
+                p = prev_k[-1]
+                word_times[i] = min(total_audio_end, word_times[p] + (i - p) * 0.4)  # type: ignore[operator]
 
-    for i in range(len(lines)):
-        if line_times[i] is not None:
-            continue
-        prev_known = [k for k in known_indices if k < i]
-        next_known = [k for k in known_indices if k > i]
-        if prev_known and next_known:
-            p = prev_known[-1]
-            n = next_known[0]
-            ratio = (i - p) / (n - p)
-            line_times[i] = line_times[p] + ratio * (line_times[n] - line_times[p])  # type: ignore[operator]
-        elif next_known:
-            n = next_known[0]
-            line_times[i] = max(0.0, line_times[n] - (n - i) * 3.0)  # type: ignore[operator]
-        else:
-            p = prev_known[-1]
-            line_times[i] = min(total_audio_end, line_times[p] + (i - p) * 3.0)  # type: ignore[operator]
-
-    # Ensure strictly non-decreasing timestamps
+    # Enforce strictly non-decreasing word timestamps and format ELRC lines
     last_t = 0.0
-    result_lines: list[str] = []
-    for i, ln in enumerate(lines):
-        t = max(last_t, float(line_times[i] or 0.0))
+    for i in range(len(word_times)):
+        t = max(last_t, float(word_times[i] or 0.0))
+        word_times[i] = t
         last_t = t
-        result_lines.append(f"{format_lrc_time(t)}{ln}")
+
+    result_lines: list[str] = []
+    for line_idx, ln in enumerate(lines):
+        rng = line_word_ranges.get(line_idx)
+        if not rng:
+            result_lines.append(f"{format_lrc_time(last_t)}{ln}")
+            continue
+        s_i, e_i = rng
+        pairs = [(float(word_times[idx] or 0.0), ref_words[idx][2]) for idx in range(s_i, e_i)]
+        result_lines.append(format_elrc_line(pairs))
 
     return result_lines
 
@@ -218,13 +227,16 @@ def main() -> None:
         else ("Lời bài hát tiếng Việt." if language == "vi" else None)
     )
 
-    print(f"STATUS:Đang nạp model Whisper ({model_size})...", flush=True)
-    model = whisper.load_model(model_size, device="cpu")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    use_fp16 = device == "cuda"
+
+    print(f"STATUS:Đang nạp model Whisper ({model_size} • {device.upper()})...", flush=True)
+    model = whisper.load_model(model_size, device=device)
 
     print(
-        "STATUS:AI đang nghe & căn chuẩn từng giây theo lời bài hát..."
+        "STATUS:AI đang nghe & căn chuẩn từng từ theo lời bài hát..."
         if is_multi_line_ref
-        else "STATUS:AI đang nghe và nhận diện lời bài hát...",
+        else "STATUS:AI đang nghe và nhận diện từng từ...",
         flush=True,
     )
     result = model.transcribe(
@@ -238,7 +250,7 @@ def main() -> None:
         logprob_threshold=-1.5,
         compression_ratio_threshold=2.6,
         temperature=(0.0, 0.2, 0.4),
-        fp16=False,
+        fp16=use_fp16,
         verbose=False,
     )
 

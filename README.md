@@ -17,12 +17,12 @@
 - **Thu âm Cover Mode**: Ghi âm giọng hát trực tiếp qua Mic khi phát nhạc, tự động trộn vào nhạc beat kèm hiệu ứng Echo nhẹ khi xuất MP4.
 
 ### 3. Biến MV ca sĩ thành Video Karaoke có chữ chạy
-- **Tách giọng ca sĩ bằng AI (`Demucs`)**: Tách riêng nhạc beat (`no_vocals.wav`) và track giọng hát (`vocals.wav`) để biến MV/Lyric Video thành nhạc beat karaoke sạch.
-- **Tạo & Căn chuẩn lời Karaoke (`.LRC`)**:
-  - **Căn chuẩn theo lời có sẵn (Forced Alignment)**: Dán lời bài hát chuẩn (mỗi câu 1 dòng), AI (`Whisper`) sẽ giữ nguyên 100% chính tả của bạn và tự căn timestamp theo đúng từng giây.
-  - **AI tự nghe & tạo lời**: Tự nhận diện lời từ giọng hát (ưu tiên track `vocals.wav` đã tách để đạt độ chính xác cao).
+- **Tách giọng ca sĩ bằng AI (`Demucs` & `UVR / MDX-Net`)**: Hỗ trợ chọn giữa **`Demucs (htdemucs)`** và **`audio-separator (UVR-MDX-NET-Inst_HQ_3)`** để tách riêng nhạc beat (`no_vocals.wav`) và track giọng hát (`vocals.wav`) — tự động dùng GPU CUDA nếu có.
+- **Tạo & Căn chuẩn lời Karaoke từng từ (Word-level Sync)**:
+  - **Căn chuẩn theo lời có sẵn (Forced Alignment)**: Dán lời bài hát chuẩn (mỗi câu 1 dòng), AI (`Whisper`) giữ nguyên 100% chính tả và tự căn timestamp **từng từ** theo đúng nhịp ngân/ngắt của ca sĩ (xuất dạng Enhanced LRC `<mm:ss.xx>`).
+  - **AI tự nghe & tạo lời**: Tự nhận diện từng từ từ giọng hát (ưu tiên track `vocals.wav` đã tách để đạt độ chính xác cao).
   - **Tìm lời đồng bộ (LRCLIB)** hoặc nạp/sửa trực tiếp file `.lrc`.
-- **Chữ chạy chuẩn Karaoke**: Hiển thị chữ viền đậm kèm hiệu ứng quét màu vàng Gold theo nhịp trên trình phát web và đốt thẳng vào video MP4 qua bộ lọc `.ass` của FFmpeg.
+- **Chữ chạy chuẩn Karaoke**: Hiển thị 2 dòng so le Trái/Phải mượt 60fps trên trình phát web và đốt chữ chạy từng từ (`\kf`) vào video MP4 qua bộ lọc `.ass` của FFmpeg.
 
 ### 4. Xuất MP4 / MP3 chuẩn Kênh Cá Nhân
 - **Âm thanh phòng thu**: Đổi tone bằng FFmpeg `rubberband`, tuỳ chọn chuẩn hoá âm lượng **`-14 LUFS`** (`loudnorm`) chuẩn YouTube.
@@ -79,8 +79,9 @@ Project yêu cầu:
    *(Sau khi cài, mở lại terminal mới và kiểm tra bằng `ffmpeg -version`).*
 3. **Cài thư viện AI Python** *(tuỳ chọn cho tách giọng & tạo `.LRC`)*:
    ```powershell
-   pip install demucs soundfile openai-whisper
+   pip install demucs soundfile openai-whisper "audio-separator[cpu]"
    ```
+   *(Nếu máy có GPU NVIDIA CUDA như GTX 1660 Super, cài thêm `audio-separator[gpu]` và PyTorch bản CUDA để chạy nhanh gấp 5–15 lần).*
 
 #### 🍎 macOS
 1. **Cài Homebrew** (nếu chưa có) tại [brew.sh](https://brew.sh/).

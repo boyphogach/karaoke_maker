@@ -2,6 +2,7 @@ import { Router } from 'express';
 import fs from 'node:fs';
 import { z } from 'zod';
 import {
+  checkAudioSeparatorAvailable,
   checkDemucsAvailable,
   checkWhisperAvailable,
   getStemJob,
@@ -59,11 +60,12 @@ function streamFileWithRange(
 }
 
 router.get('/ai-status', async (_req, res) => {
-  const [demucsAvailable, whisperAvailable] = await Promise.all([
+  const [demucsAvailable, audioSeparatorAvailable, whisperAvailable] = await Promise.all([
     checkDemucsAvailable(),
+    checkAudioSeparatorAvailable(),
     checkWhisperAvailable(),
   ]);
-  res.json({ demucsAvailable, whisperAvailable });
+  res.json({ demucsAvailable, audioSeparatorAvailable, whisperAvailable });
 });
 
 router.post('/load', async (req, res) => {
@@ -112,7 +114,9 @@ router.get('/:id/beat', (req, res) => {
 
 router.post('/:id/separate', (req, res) => {
   try {
-    const job = startVocalRemovalJob(req.params.id);
+    const engine = req.body?.engine === 'mdx' ? 'mdx' : 'demucs';
+    const force = Boolean(req.body?.force);
+    const job = startVocalRemovalJob(req.params.id, engine, force);
     res.json({ jobId: job.id, job });
   } catch (err) {
     res.status(400).json({

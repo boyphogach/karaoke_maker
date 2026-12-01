@@ -31,9 +31,15 @@ export interface VocalProfile {
   updatedAt: number;
 }
 
+export interface LrcWord {
+  time: number;
+  text: string;
+}
+
 export interface LrcLine {
   time: number;
   text: string;
+  words?: LrcWord[];
 }
 
 export interface LrclibResult {

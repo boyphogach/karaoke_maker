@@ -121,18 +121,45 @@ export function suggestSemitonesForVoice(
   return diff;
 }
 
+function parseTagSeconds(minStr: string, secStr: string, msStr = '0'): number {
+  const min = Number(minStr);
+  const sec = Number(secStr);
+  const ms = Number(msStr.padEnd(3, '0').slice(0, 3));
+  return min * 60 + sec + ms / 1000;
+}
+
 export function parseLrcLines(lrcContent: string): LrcLine[] {
   const lines: LrcLine[] = [];
   const regex = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\](.*)/;
+  const wordRegex = /<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>([^<]*)/g;
+
   for (const raw of lrcContent.split(/\r?\n/)) {
     const m = raw.match(regex);
     if (!m) continue;
-    const min = Number(m[1]);
-    const sec = Number(m[2]);
-    const ms = Number((m[3] || '0').padEnd(3, '0').slice(0, 3));
-    const text = m[4].trim();
-    if (text) {
-      lines.push({ time: min * 60 + sec + ms / 1000, text });
+    const time = parseTagSeconds(m[1], m[2], m[3]);
+    const body = m[4].trim();
+    if (!body) continue;
+
+    const words: { time: number; text: string }[] = [];
+    let wm: RegExpExecArray | null;
+    wordRegex.lastIndex = 0;
+    while ((wm = wordRegex.exec(body)) !== null) {
+      const wt = parseTagSeconds(wm[1], wm[2], wm[3]);
+      const wText = wm[4].trim();
+      if (wText) words.push({ time: wt, text: wText });
+    }
+
+    const plainText =
+      words.length > 0
+        ? words.map((w) => w.text).join(' ')
+        : body.replace(/<\d{1,2}:\d{2}(?:\.\d{1,3})?>/g, '').trim();
+
+    if (plainText) {
+      lines.push({
+        time,
+        text: plainText,
+        words: words.length > 0 ? words : undefined,
+      });
     }
   }
   return lines.sort((a, b) => a.time - b.time);
