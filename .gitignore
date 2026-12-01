@@ -1,0 +1,9 @@
+node_modules/
+.next/
+dist/
+backend/storage/
+backend/bin/
+*.log
+.env
+.env.local
+.agents/

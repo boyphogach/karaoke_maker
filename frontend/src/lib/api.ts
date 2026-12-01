@@ -1,0 +1,118 @@
+import type {
+  ExportOptionsPayload,
+  LoadedVideo,
+  LrclibResult,
+  SongHistoryItem,
+  VocalProfile,
+} from '@/types';
+
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+
+export function resolveBackendUrl(pathOrUrl: string): string {
+  if (pathOrUrl.startsWith('http')) return pathOrUrl;
+  return `${API_BASE}${pathOrUrl}`;
+}
+
+async function handleJson<T>(res: Response): Promise<T> {
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error((data as { error?: string }).error || `HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export async function loadYoutubeVideo(url: string): Promise<LoadedVideo> {
+  const res = await fetch(`${API_BASE}/api/videos/load`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  });
+  return handleJson<LoadedVideo>(res);
+}
+
+export async function getAiStatus(): Promise<{
+  demucsAvailable: boolean;
+  whisperAvailable: boolean;
+}> {
+  const res = await fetch(`${API_BASE}/api/videos/ai-status`);
+  return handleJson<{ demucsAvailable: boolean; whisperAvailable: boolean }>(res);
+}
+
+export async function startVocalSeparation(
+  videoId: string
+): Promise<{ jobId: string }> {
+  const res = await fetch(`${API_BASE}/api/videos/${videoId}/separate`, {
+    method: 'POST',
+  });
+  return handleJson<{ jobId: string }>(res);
+}
+
+export async function startLyricsTranscription(
+  videoId: string,
+  language: string,
+  modelSize = 'medium',
+  promptHint = ''
+): Promise<{ jobId: string }> {
+  const res = await fetch(`${API_BASE}/api/videos/${videoId}/transcribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ language, modelSize, promptHint }),
+  });
+  return handleJson<{ jobId: string }>(res);
+}
+
+export async function uploadCoverAudio(
+  blob: Blob
+): Promise<{ filename: string }> {
+  const form = new FormData();
+  form.append('audio', blob, 'cover_recording.webm');
+  const res = await fetch(`${API_BASE}/api/export/cover-upload`, {
+    method: 'POST',
+    body: form,
+  });
+  return handleJson<{ filename: string }>(res);
+}
+
+export async function startExport(
+  payload: ExportOptionsPayload
+): Promise<{ jobId: string }> {
+  const res = await fetch(`${API_BASE}/api/export`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<{ jobId: string }>(res);
+}
+
+export async function fetchHistory(): Promise<SongHistoryItem[]> {
+  const res = await fetch(`${API_BASE}/api/history`);
+  const data = await handleJson<{ items: SongHistoryItem[] }>(res);
+  return data.items;
+}
+
+export async function fetchVocalProfile(): Promise<VocalProfile | null> {
+  const res = await fetch(`${API_BASE}/api/profile`);
+  const data = await handleJson<{ profile: VocalProfile | null }>(res);
+  return data.profile;
+}
+
+export async function saveVocalProfile(
+  profile: Omit<VocalProfile, 'updatedAt'>
+): Promise<VocalProfile> {
+  const res = await fetch(`${API_BASE}/api/profile`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(profile),
+  });
+  const data = await handleJson<{ profile: VocalProfile }>(res);
+  return data.profile;
+}
+
+export async function searchLyrics(query: string): Promise<LrclibResult[]> {
+  const res = await fetch(
+    `${API_BASE}/api/lyrics/search?q=${encodeURIComponent(query)}`
+  );
+  const data = await handleJson<{ results: LrclibResult[] }>(res);
+  return data.results;
+}

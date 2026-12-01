@@ -1,0 +1,14 @@
+{
+  "name": "karaoke-maker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "YouTube Karaoke Pitch Shifter, AI Vocal Remover, Mic Pitch Matcher & MP4 Exporter",
+  "scripts": {
+    "dev": "concurrently -n \"FE,BE\" -c \"cyan,magenta\" \"npm --prefix frontend run dev\" \"npm --prefix backend run dev\"",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

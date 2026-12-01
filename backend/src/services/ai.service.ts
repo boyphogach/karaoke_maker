@@ -1,0 +1,353 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { nanoid } from 'nanoid';
+import { StemJob, TranscribeJob } from '../types/index.js';
+import { STEMS_DIR, ensureStorageDirs } from './storage.service.js';
+import { getCachedVideo } from './youtube.service.js';
+
+const stemJobs = new Map<string, StemJob>();
+export const stemEvents = new EventEmitter();
+
+const transcribeJobs = new Map<string, TranscribeJob>();
+export const transcribeEvents = new EventEmitter();
+
+export function getStemJob(jobId: string): StemJob | undefined {
+  return stemJobs.get(jobId);
+}
+
+export function getTranscribeJob(jobId: string): TranscribeJob | undefined {
+  return transcribeJobs.get(jobId);
+}
+
+function updateStemJob(jobId: string, patch: Partial<StemJob>): void {
+  const curr = stemJobs.get(jobId);
+  if (!curr) return;
+  const next = { ...curr, ...patch };
+  stemJobs.set(jobId, next);
+  stemEvents.emit(`job:${jobId}`, next);
+}
+
+function runProcess(cmd: string, args: string[]): Promise<{ code: number; stderr: string }> {
+  return new Promise((resolve) => {
+    const proc = spawn(cmd, args, { windowsHide: true });
+    let stderr = '';
+    proc.stderr.on('data', (d) => {
+      stderr += d.toString();
+    });
+    proc.on('close', (code) => {
+      resolve({ code: code ?? 1, stderr });
+    });
+    proc.on('error', (err) => {
+      resolve({ code: 1, stderr: err.message });
+    });
+  });
+}
+
+export async function checkDemucsAvailable(): Promise<boolean> {
+  const res = await runProcess('python', ['-m', 'demucs', '--help']);
+  return res.code === 0;
+}
+
+export async function checkWhisperAvailable(): Promise<boolean> {
+  const res = await runProcess('python', ['-c', 'import whisper']);
+  return res.code === 0;
+}
+
+export function startVocalRemovalJob(videoId: string): StemJob {
+  ensureStorageDirs();
+  const video = getCachedVideo(videoId);
+  if (!video) {
+    throw new Error('Không tìm thấy video đã tải.');
+  }
+
+  const jobId = nanoid(10);
+  const job: StemJob = {
+    id: jobId,
+    videoId,
+    status: 'queued',
+    progress: 0,
+    message: 'Đang chuẩn bị tách giọng AI...',
+  };
+  stemJobs.set(jobId, job);
+
+  void processVocalRemoval(jobId, video.id, video.filePath);
+  return job;
+}
+
+async function processVocalRemoval(
+  jobId: string,
+  videoId: string,
+  videoPath: string
+): Promise<void> {
+  const outDir = path.join(STEMS_DIR, videoId);
+  const finalBeat = path.join(outDir, 'no_vocals.wav');
+  const finalVocals = path.join(outDir, 'vocals.wav');
+
+  if (fs.existsSync(finalBeat)) {
+    updateStemJob(jobId, {
+      status: 'done',
+      progress: 100,
+      message: 'Đã có sẵn bản beat tách giọng!',
+    });
+    return;
+  }
+
+  try {
+    fs.mkdirSync(outDir, { recursive: true });
+    const hasDemucs = await checkDemucsAvailable();
+    if (!hasDemucs) {
+      throw new Error(
+        'Chưa cài đặt Demucs (Python). Hãy chạy: pip install demucs'
+      );
+    }
+
+    updateStemJob(jobId, {
+      status: 'processing',
+      progress: 10,
+      message: 'Đang trích xuất audio từ video...',
+    });
+
+    const rawWav = path.join(outDir, 'source.wav');
+    const extractRes = await runProcess('ffmpeg', [
+      '-y',
+      '-i',
+      videoPath,
+      '-vn',
+      '-acodec',
+      'pcm_s16le',
+      '-ar',
+      '44100',
+      '-ac',
+      '2',
+      rawWav,
+    ]);
+    if (extractRes.code !== 0 || !fs.existsSync(rawWav)) {
+      throw new Error('Không thể trích xuất audio từ video.');
+    }
+
+    updateStemJob(jobId, {
+      progress: 25,
+      message: 'AI Demucs đang tách giọng ca sĩ (có thể mất 1-3 phút trên CPU)...',
+    });
+
+    const scriptPath = path.resolve(process.cwd(), 'scripts', 'separate_vocals.py');
+    await new Promise<void>((resolve, reject) => {
+      const proc = spawn(
+        'python',
+        [scriptPath, rawWav, outDir],
+        {
+          windowsHide: true,
+          env: {
+            ...process.env,
+            HF_HUB_DISABLE_SYMLINKS_WARNING: '1',
+            PYTHONUNBUFFERED: '1',
+            PYTHONIOENCODING: 'utf-8',
+          },
+        }
+      );
+      let stderrBuf = '';
+      proc.stderr.on('data', (chunk) => {
+        const text = chunk.toString();
+        stderrBuf = (stderrBuf + text).slice(-2500);
+        const pctMatch = text.match(/(\d{1,3})%\|/);
+        if (pctMatch) {
+          const pct = Math.min(95, 25 + Math.round(Number(pctMatch[1]) * 0.7));
+          updateStemJob(jobId, {
+            progress: pct,
+            message: `AI Demucs đang tách giọng (${pctMatch[1]}%)...`,
+          });
+        }
+      });
+      proc.on('close', (code) => {
+        if (code === 0 && fs.existsSync(finalBeat)) resolve();
+        else reject(new Error(`Demucs thất bại (code ${code}): ${stderrBuf.slice(-600)}`));
+      });
+      proc.on('error', (err) => reject(err));
+    });
+
+    if (!fs.existsSync(finalBeat)) {
+      throw new Error('Không tìm thấy file no_vocals.wav sau khi tách.');
+    }
+
+    // Cleanup intermediate files
+    try {
+      fs.rmSync(rawWav, { force: true });
+      fs.rmSync(path.join(outDir, 'demucs_raw'), { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+
+    updateStemJob(jobId, {
+      status: 'done',
+      progress: 100,
+      message: 'Tách giọng hoàn tất! Đã sẵn sàng nghe beat & chỉnh tone.',
+    });
+  } catch (err) {
+    updateStemJob(jobId, {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Lỗi tách giọng AI',
+      error: err instanceof Error ? err.message : 'Unknown error',
+    });
+  }
+}
+
+function updateTranscribeJob(jobId: string, patch: Partial<TranscribeJob>): void {
+  const curr = transcribeJobs.get(jobId);
+  if (!curr) return;
+  const next = { ...curr, ...patch };
+  transcribeJobs.set(jobId, next);
+  transcribeEvents.emit(`job:${jobId}`, next);
+}
+
+export function startTranscribeJob(
+  videoId: string,
+  language = 'vi',
+  modelSize = 'small',
+  promptHint = ''
+): TranscribeJob {
+  ensureStorageDirs();
+  const video = getCachedVideo(videoId);
+  if (!video) {
+    throw new Error('Không tìm thấy video đã tải.');
+  }
+
+  const jobId = nanoid(10);
+  const job: TranscribeJob = {
+    id: jobId,
+    videoId,
+    status: 'queued',
+    progress: 0,
+    message: 'Đang chuẩn bị nhận diện lời bài hát bằng AI...',
+  };
+  transcribeJobs.set(jobId, job);
+
+  void processTranscribe(jobId, video, language, modelSize, promptHint);
+  return job;
+}
+
+async function processTranscribe(
+  jobId: string,
+  video: NonNullable<ReturnType<typeof getCachedVideo>>,
+  language: string,
+  modelSize: string,
+  promptHint: string
+): Promise<void> {
+  const outDir = path.join(STEMS_DIR, video.id);
+  const outLrc = path.join(outDir, `auto_${language}_${modelSize}.lrc`);
+  let tempWav: string | null = null;
+
+  try {
+    fs.mkdirSync(outDir, { recursive: true });
+    const hasWhisper = await checkWhisperAvailable();
+    if (!hasWhisper) {
+      throw new Error('Chưa cài đặt openai-whisper. Chạy: pip install openai-whisper');
+    }
+
+    const sourceInput =
+      video.vocalsAudioPath && fs.existsSync(video.vocalsAudioPath)
+        ? video.vocalsAudioPath
+        : video.filePath;
+    const isUsingSeparatedVocals = sourceInput === video.vocalsAudioPath;
+
+    updateTranscribeJob(jobId, {
+      status: 'processing',
+      progress: 15,
+      message: isUsingSeparatedVocals
+        ? 'Đang chuẩn hoá track giọng (vocals.wav) để Whisper nghe rõ từng câu...'
+        : 'Đang trích xuất & chuẩn hoá âm thanh từ video...',
+    });
+
+    tempWav = path.join(outDir, 'transcribe_input.wav');
+    const extractRes = await runProcess('ffmpeg', [
+      '-y',
+      '-i',
+      sourceInput,
+      '-vn',
+      '-af',
+      'highpass=f=80,dynaudnorm=f=150:g=15',
+      '-ac',
+      '1',
+      '-ar',
+      '16000',
+      tempWav,
+    ]);
+    if (extractRes.code !== 0 || !fs.existsSync(tempWav)) {
+      throw new Error('Không thể trích xuất audio để nhận diện lời.');
+    }
+
+    const safeModel = ['small', 'medium', 'turbo'].includes(modelSize)
+      ? modelSize
+      : 'small';
+    const scriptPath = path.resolve(process.cwd(), 'scripts', 'transcribe_lyrics.py');
+    let refLyricsPath = '';
+    if (promptHint.trim()) {
+      refLyricsPath = path.join(outDir, 'ref_lyrics.txt');
+      fs.writeFileSync(refLyricsPath, promptHint.trim(), 'utf-8');
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const args = [scriptPath, tempWav!, outLrc, language, safeModel];
+      if (refLyricsPath) args.push(refLyricsPath);
+      const proc = spawn(
+        'python',
+        args,
+        {
+          windowsHide: true,
+          env: {
+            ...process.env,
+            HF_HUB_DISABLE_SYMLINKS_WARNING: '1',
+            PYTHONUNBUFFERED: '1',
+            PYTHONIOENCODING: 'utf-8',
+          },
+        }
+      );
+
+      let stderrBuf = '';
+      proc.stdout.on('data', (chunk) => {
+        const lines = chunk.toString().split(/\r?\n/);
+        for (const line of lines) {
+          if (line.startsWith('STATUS:')) {
+            updateTranscribeJob(jobId, {
+              progress: 45,
+              message: line.replace('STATUS:', '').trim(),
+            });
+          }
+        }
+      });
+
+      proc.stderr.on('data', (chunk) => {
+        stderrBuf = (stderrBuf + chunk.toString()).slice(-2000);
+      });
+
+      proc.on('close', (code) => {
+        if (code === 0 && fs.existsSync(outLrc)) resolve();
+        else reject(new Error(`Whisper thất bại (code ${code}): ${stderrBuf.slice(-500)}`));
+      });
+      proc.on('error', (err) => reject(err));
+    });
+
+    const lrcContent = fs.readFileSync(outLrc, 'utf-8');
+    updateTranscribeJob(jobId, {
+      status: 'done',
+      progress: 100,
+      message: 'Đã tự động tạo xong lời karaoke (.LRC)!',
+      lrcContent,
+    });
+  } catch (err) {
+    updateTranscribeJob(jobId, {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Lỗi nhận diện lời AI',
+      error: err instanceof Error ? err.message : 'Unknown error',
+    });
+  } finally {
+    if (tempWav && fs.existsSync(tempWav)) {
+      try {
+        fs.unlinkSync(tempWav);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
