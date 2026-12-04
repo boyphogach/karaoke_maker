@@ -20,6 +20,7 @@ import {
   setupEventsUrl,
   startSetupInstall,
 } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 import type { SetupInstallOptions, SetupJob, SetupStatus } from '@/types';
 
 interface SetupWizardModalProps {
@@ -52,6 +53,7 @@ export function SetupWizardModal({
   onClose,
   onStatusUpdated,
 }: SetupWizardModalProps) {
+  const { tr } = useI18n();
   const [installFfmpeg, setInstallFfmpeg] = useState(false);
   const [installYtDlp, setInstallYtDlp] = useState(false);
   const [installAiCore, setInstallAiCore] = useState(true);
@@ -204,14 +206,16 @@ export function SetupWizardModal({
             </div>
             <div>
               <h2 className="text-base font-semibold text-[#F8FAFC]">
-                Cài đặt môi trường & Gói cần thiết
+                {tr('Cài đặt môi trường & Gói cần thiết', 'Environment & Dependency Setup')}
               </h2>
               <p className="text-xs text-[#94A3B8]">
                 {status
                   ? `${formatPlatform(status.platform, status.arch)} • ${
-                      status.hasNvidiaGpu ? 'Phát hiện GPU NVIDIA CUDA' : 'Chế độ CPU / Apple'
+                      status.hasNvidiaGpu
+                        ? tr('Phát hiện GPU NVIDIA CUDA', 'NVIDIA CUDA GPU detected')
+                        : tr('Chế độ CPU / Apple', 'CPU / Apple mode')
                     }`
-                  : 'Đang kiểm tra hệ thống...'}
+                  : tr('Đang kiểm tra hệ thống...', 'Checking system...')}
               </p>
             </div>
           </div>
@@ -253,7 +257,7 @@ export function SetupWizardModal({
           {/* Core Tools */}
           <div className="space-y-2.5">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8]">
-              1. Công cụ lõi (Bắt buộc)
+              {tr('1. Công cụ lõi (Bắt buộc)', '1. Core Tools (Required)')}
             </h3>
 
             <label className="flex items-center justify-between p-3.5 rounded-xl bg-[#0F0F23] border border-[#312E81]/60 cursor-pointer hover:border-[#4338CA]">
@@ -302,7 +306,10 @@ export function SetupWizardModal({
           {/* AI Engine */}
           <div className="space-y-2.5">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8]">
-              2. AI Engine (Tuỳ chọn — Tự tạo Python venv độc lập)
+              {tr(
+                '2. AI Engine (Tuỳ chọn — Tự tạo Python venv độc lập)',
+                '2. AI Engine (Optional — Isolated Python venv)'
+              )}
             </h3>
 
             <label className="flex items-center justify-between p-3.5 rounded-xl bg-[#0F0F23] border border-[#312E81]/60 cursor-pointer hover:border-[#4338CA]">
@@ -397,7 +404,12 @@ export function SetupWizardModal({
           <div className="space-y-2.5">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8] flex items-center gap-1.5">
               <KeyRound className="w-3.5 h-3.5 text-[#22C55E]" />
-              <span>3. Xác thực YouTube (Nếu bị báo &ldquo;Sign in to confirm you&apos;re not a bot&rdquo;)</span>
+              <span>
+                {tr(
+                  '3. Xác thực YouTube (Nếu bị báo "Sign in to confirm you\'re not a bot")',
+                  '3. YouTube Auth (If prompted "Sign in to confirm you\'re not a bot")'
+                )}
+              </span>
             </h3>
 
             <div className="p-3.5 rounded-xl bg-[#0F0F23] border border-[#312E81]/60 space-y-3 text-xs">
@@ -439,7 +451,9 @@ export function SetupWizardModal({
                     }}
                     className="shrink-0 px-3 py-1.5 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] text-[#0F0F23] font-semibold disabled:opacity-50 transition cursor-pointer"
                   >
-                    {ytLoggingIn ? 'Đang chờ đăng nhập...' : 'Đăng nhập YouTube trong App'}
+                    {ytLoggingIn
+                      ? tr('Đang chờ đăng nhập...', 'Waiting for login...')
+                      : tr('Đăng nhập YouTube trong App', 'Sign in to YouTube in App')}
                   </button>
                 </div>
               )}
@@ -600,7 +614,7 @@ export function SetupWizardModal({
             disabled={isRunning}
             className="px-4 py-2 rounded-xl text-xs font-medium text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-[#312E81]/40 disabled:opacity-40 transition cursor-pointer"
           >
-            {status?.coreReady ? 'Đóng' : 'Để sau'}
+            {status?.coreReady ? tr('Đóng', 'Close') : tr('Để sau', 'Later')}
           </button>
 
           <button
@@ -612,12 +626,12 @@ export function SetupWizardModal({
             {isRunning ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Đang cài đặt...
+                {tr('Đang cài đặt...', 'Installing...')}
               </>
             ) : (
               <>
                 <Download className="w-4 h-4" />
-                Cài đặt các gói đã chọn
+                {tr('Cài đặt các gói đã chọn', 'Install Selected Packages')}
               </>
             )}
           </button>

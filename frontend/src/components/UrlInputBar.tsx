@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { History, Link2, Loader2, Play, Sparkles } from 'lucide-react';
 import type { SongHistoryItem } from '@/types';
 import { formatTime } from '@/lib/music';
+import { useI18n } from '@/lib/i18n';
 
 interface UrlInputBarProps {
   onLoadUrl: (url: string) => Promise<void>;
@@ -19,6 +20,7 @@ export function UrlInputBar({
   history,
   onSelectHistory,
 }: UrlInputBarProps) {
+  const { tr } = useI18n();
   const [url, setUrl] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -55,8 +57,8 @@ export function UrlInputBar({
             type="url"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="Dán link YouTube..."
-            aria-label="URL Video YouTube"
+            placeholder={tr('Dán link YouTube...', 'Paste YouTube URL...')}
+            aria-label={tr('URL Video YouTube', 'YouTube Video URL')}
             className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#0F0F23] border border-[#312E81] text-sm text-[#F8FAFC] placeholder-[#94A3B8]/60 focus:outline-none focus:ring-2 focus:ring-[#22C55E] focus:border-transparent transition"
           />
         </div>
@@ -69,12 +71,12 @@ export function UrlInputBar({
           {isLoading ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span className="hidden sm:inline">Đang tải...</span>
+              <span className="hidden sm:inline">{tr('Đang tải...', 'Loading...')}</span>
             </>
           ) : (
             <>
               <Play className="w-4 h-4 fill-current" />
-              <span className="hidden sm:inline">Tải Video</span>
+              <span className="hidden sm:inline">{tr('Tải Video', 'Load Video')}</span>
             </>
           )}
         </button>
@@ -83,9 +85,9 @@ export function UrlInputBar({
           <button
             type="button"
             onClick={() => setShowHistory((v) => !v)}
-            aria-label="Lịch sử bài hát"
+            aria-label={tr('Lịch sử bài hát', 'Song history')}
             aria-expanded={showHistory}
-            title="Lịch sử bài hát đã tải"
+            title={tr('Lịch sử bài hát đã tải', 'Loaded song history')}
             className="h-9 px-3 rounded-lg bg-[#27273B] hover:bg-[#312E81] border border-[#312E81] text-[#F8FAFC] text-sm flex items-center gap-1.5 transition cursor-pointer"
           >
             <History className="w-4 h-4 text-[#94A3B8]" />

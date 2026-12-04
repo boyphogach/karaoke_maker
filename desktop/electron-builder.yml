@@ -49,6 +49,7 @@ nsis:
 
 linux:
   category: AudioVideo
+  maintainer: Karaoke Maker Studio <support@karaokemaker.local>
   target:
     - target: AppImage
       arch:

@@ -10,6 +10,8 @@ import { MicPitchDetector } from '@/components/MicPitchDetector';
 import { ToneControlPanel } from '@/components/ToneControlPanel';
 import { UrlInputBar } from '@/components/UrlInputBar';
 import { SetupWizardModal } from '@/components/SetupWizardModal';
+import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import { useI18n } from '@/lib/i18n';
 import { useCoverRecorder } from '@/hooks/useCoverRecorder';
 import { usePitchShifter } from '@/hooks/usePitchShifter';
 import { LyricStylePanel } from '@/components/LyricStylePanel';
@@ -50,6 +52,7 @@ const TABS: { id: TabId; label: string; Icon: typeof Sliders }[] = [
 ];
 
 export default function HomePage() {
+  const { tr } = useI18n();
   const [activeTab, setActiveTab] = useState<TabId>('tone');
   const [video, setVideo] = useState<LoadedVideo | null>(null);
   const [isLoadingVideo, setIsLoadingVideo] = useState(false);
@@ -200,7 +203,10 @@ export default function HomePage() {
                 Karaoke Maker Studio
               </h1>
               <p className="text-[11px] text-[#94A3B8] hidden sm:block">
-                Chỉnh tone YouTube real-time • Dò tông giọng Mic • Tách giọng AI • Xuất MP4
+                {tr(
+                  'Chỉnh tone YouTube real-time • Dò tông giọng Mic • Tách giọng AI • Xuất MP4',
+                  'Real-time YouTube Pitch Shifter • Mic Pitch Matcher • AI Vocal Remover • MP4 Export'
+                )}
               </p>
             </div>
           </div>
@@ -208,7 +214,7 @@ export default function HomePage() {
           <div className="flex items-center gap-3 text-xs text-[#94A3B8]">
             {savedProfile && (
               <span className="hidden lg:inline px-3 py-1 rounded-full bg-[#1B1B30] border border-[#312E81] text-[#F8FAFC]">
-                Giọng: <strong className="text-[#22C55E]">{savedProfile.centerNote}</strong>
+                {tr('Giọng:', 'Voice:')} <strong className="text-[#22C55E]">{savedProfile.centerNote}</strong>
               </span>
             )}
             <UrlInputBar
@@ -222,18 +228,19 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => setSetupOpen(true)}
-              title="Cài đặt môi trường & gói cần thiết"
+              title={tr('Cài đặt môi trường & gói cần thiết', 'Environment & Dependency Setup')}
               className="relative shrink-0 h-10 px-3 rounded-xl bg-[#1B1B30] border border-[#312E81] hover:border-[#4338CA] text-[#F8FAFC] flex items-center gap-1.5 transition cursor-pointer"
             >
               <Wrench className="w-4 h-4 text-[#22C55E]" />
-              <span className="hidden md:inline text-xs font-medium">Môi trường</span>
+              <span className="hidden md:inline text-xs font-medium">{tr('Môi trường', 'Setup')}</span>
               {setupStatus && !setupStatus.coreReady && (
                 <span
                   className="w-2 h-2 rounded-full bg-[#F59E0B]"
-                  aria-label="Thiếu công cụ lõi"
+                  aria-label={tr('Thiếu công cụ lõi', 'Missing core tools')}
                 />
               )}
             </button>
+            <LanguageSwitcher />
           </div>
         </div>
       </header>
@@ -254,33 +261,51 @@ export default function HomePage() {
             </div>
             <div className="max-w-xl mx-auto space-y-2">
               <h2 className="text-2xl text-[#F8FAFC]">
-                Hát đúng tone, xuất video chuẩn kênh cá nhân
+                {tr('Hát đúng tone, xuất video chuẩn kênh cá nhân', 'Sing in your key, export studio-ready videos')}
               </h2>
               <p className="text-sm text-[#94A3B8]">
-                Dán link video karaoke hoặc MV YouTube ở trên để bắt đầu. Bạn có thể nghe thử khi tăng/giảm tone ngay lập tức, dùng Mic dò tông giọng, tách giọng AI hoặc thu âm Cover rồi xuất ra MP4.
+                {tr(
+                  'Dán link video karaoke hoặc MV YouTube ở trên để bắt đầu. Bạn có thể nghe thử khi tăng/giảm tone ngay lập tức, dùng Mic dò tông giọng, tách giọng AI hoặc thu âm Cover rồi xuất ra MP4.',
+                  'Paste a YouTube karaoke or MV link above to begin. Preview pitch & tempo in real time, match your vocal range via Mic, remove vocals with AI, or record a Cover and export to MP4.'
+                )}
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-3xl mx-auto pt-2 text-left">
               <div className="p-4 rounded-xl bg-[#0F0F23] border border-[#312E81]/60">
                 <PlayCircle className="w-5 h-5 text-[#22C55E] mb-2" />
-                <h3 className="text-sm font-semibold text-[#F8FAFC]">1. Nạp link YouTube</h3>
+                <h3 className="text-sm font-semibold text-[#F8FAFC]">
+                  {tr('1. Nạp link YouTube', '1. Load YouTube Link')}
+                </h3>
                 <p className="text-xs text-[#94A3B8] mt-1">
-                  Hỗ trợ video karaoke, lyric video và MV ca nhạc chuẩn H.264.
+                  {tr(
+                    'Hỗ trợ video karaoke, lyric video và MV ca nhạc chuẩn H.264.',
+                    'Supports karaoke videos, lyric videos, and H.264 music videos.'
+                  )}
                 </p>
               </div>
               <div className="p-4 rounded-xl bg-[#0F0F23] border border-[#312E81]/60">
                 <Sliders className="w-5 h-5 text-[#22C55E] mb-2" />
-                <h3 className="text-sm font-semibold text-[#F8FAFC]">2. Dò giọng & Chỉnh tone</h3>
+                <h3 className="text-sm font-semibold text-[#F8FAFC]">
+                  {tr('2. Dò giọng & Chỉnh tone', '2. Match Voice & Pitch')}
+                </h3>
                 <p className="text-xs text-[#94A3B8] mt-1">
-                  Tăng/giảm -12 đến +12 nửa cung real-time hoặc bật Mic để gợi ý tone tự động.
+                  {tr(
+                    'Tăng/giảm -12 đến +12 nửa cung real-time hoặc bật Mic để gợi ý tone tự động.',
+                    'Shift -12 to +12 semitones in real time or use your Mic to auto-suggest the best key.'
+                  )}
                 </p>
               </div>
               <div className="p-4 rounded-xl bg-[#0F0F23] border border-[#312E81]/60">
                 <Mic2 className="w-5 h-5 text-[#22C55E] mb-2" />
-                <h3 className="text-sm font-semibold text-[#F8FAFC]">3. Tách giọng & Xuất MP4</h3>
+                <h3 className="text-sm font-semibold text-[#F8FAFC]">
+                  {tr('3. Tách giọng & Xuất MP4', '3. Remove Vocals & Export')}
+                </h3>
                 <p className="text-xs text-[#94A3B8] mt-1">
-                  Chuẩn hoá -14 LUFS, gắn watermark, chữ chạy LRC và tải MP4/MP3.
+                  {tr(
+                    'Chuẩn hoá -14 LUFS, gắn watermark, chữ chạy LRC và tải MP4/MP3.',
+                    'Normalize to -14 LUFS, add watermark, animated LRC lyrics, and export MP4/MP3.'
+                  )}
                 </p>
               </div>
             </div>
@@ -320,6 +345,16 @@ export default function HomePage() {
               >
                 {TABS.map(({ id, label, Icon }) => {
                   const selected = activeTab === id;
+                  const tabLabel =
+                    id === 'tone'
+                      ? tr('Chỉnh tone', 'Pitch & Tempo')
+                      : id === 'beat'
+                      ? tr('Tách beat & tạo lời', 'Vocals & Lyrics')
+                      : id === 'lyrics'
+                      ? tr('Chỉnh lời', 'Lyric Style')
+                      : id === 'watermark'
+                      ? 'Watermark'
+                      : tr('Xuất', 'Export');
                   return (
                     <button
                       key={id}
@@ -337,7 +372,7 @@ export default function HomePage() {
                       }`}
                     >
                       <Icon className={`w-4 h-4 ${selected ? 'text-[#22C55E]' : ''}`} />
-                      {label}
+                      {tabLabel || label}
                     </button>
                   );
                 })}

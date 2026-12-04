@@ -3,6 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "description": "Karaoke Maker Studio Desktop App (Windows, Linux, macOS)",
+  "homepage": "https://github.com/nguyentronghieu061197/karaoke_maker",
+  "author": {
+    "name": "Karaoke Maker Studio",
+    "email": "support@karaokemaker.local"
+  },
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc",

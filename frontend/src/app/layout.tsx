@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Poppins, Righteous } from "next/font/google";
+import { LanguageProvider } from "@/lib/i18n";
 import "./globals.css";
 
 const righteous = Righteous({
@@ -31,7 +32,7 @@ export default function RootLayout({
       className={`${righteous.variable} ${poppins.variable} dark h-full antialiased`}
     >
       <body className="min-h-full bg-[#0F0F23] text-[#F8FAFC] font-[family-name:var(--font-body)] selection:bg-[#22C55E]/30 selection:text-white">
-        {children}
+        <LanguageProvider>{children}</LanguageProvider>
       </body>
     </html>
   );
