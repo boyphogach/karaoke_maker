@@ -1,4 +1,4 @@
-import type { LrcLine } from '@/types';
+import type { LrcLine, LrcWord } from '@/types';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
@@ -33,6 +33,7 @@ export interface DetectedKey {
   keyIndex: number; // 0 = C, 1 = C#, ... 11 = B
   mode: 'Major' | 'Minor';
   label: string;
+  confidence?: number; // 0-1, only set when detected by the backend
 }
 
 /**
@@ -163,6 +164,146 @@ export function parseLrcLines(lrcContent: string): LrcLine[] {
     }
   }
   return lines.sort((a, b) => a.time - b.time);
+}
+
+// Longest lyric row that still fits on a single line in each frame shape
+export const KARAOKE_MAX_CHARS = { '16:9': 36, '9:16': 28 } as const;
+
+export function getKaraokeLineEnd(line: LrcLine, next?: LrcLine): number {
+  // A line with a long held phrase must stay on screen until its last word has been sung
+  const lastWord = line.words?.[line.words.length - 1];
+  const hold = Math.max(line.time + (next ? 8 : 5), lastWord ? lastWord.time + 3 : 0);
+  return next ? Math.min(next.time, hold) : hold;
+}
+
+// Where to cut a long row: punctuation first, then a breath pause, then the most even halves
+function findBreakIndex(tokens: string[], times?: number[]): number {
+  const total = tokens.join(' ').length;
+  let best = 1;
+  let bestCost = Infinity;
+  for (let i = 1; i < tokens.length; i++) {
+    const leftLen = tokens.slice(0, i).join(' ').length;
+    let cost = Math.abs(total - 1 - 2 * leftLen) / total;
+    if (/[,.;:!?…]$/.test(tokens[i - 1])) cost -= 0.5;
+    if (times && times[i] - times[i - 1] > 0.9) cost -= 0.25;
+    if (i === 1 || i === tokens.length - 1) cost += 0.4;
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = i;
+    }
+  }
+  return best;
+}
+
+// The sweep of a line's final word never lasts longer than this
+export const MAX_LAST_WORD_SECONDS = 5;
+// A hole this long between two words means the line's timing is broken
+const MAX_WORD_GAP_SECONDS = 8;
+
+// Cuts a line at such holes, so no row stays frozen on screen waiting for its next word
+function splitAtHoles(line: LrcLine): LrcLine[] {
+  const { words } = line;
+  if (!words) return [line];
+
+  const groups: LrcWord[][] = [];
+  words.forEach((word, i) => {
+    if (i === 0 || word.time - words[i - 1].time > MAX_WORD_GAP_SECONDS) groups.push([]);
+    groups[groups.length - 1].push(word);
+  });
+  if (groups.length < 2) return [line];
+
+  return groups.map((group, i) => ({
+    time: i === 0 ? line.time : group[0].time,
+    text: group.map((w) => w.text).join(' '),
+    words: group,
+  }));
+}
+
+/** Turns every long lyric line into consecutive single-row lines, keeping word timings. */
+export function splitKaraokeLines(lines: LrcLine[], maxChars: number): LrcLine[] {
+  return lines.flatMap(splitAtHoles).flatMap((line, idx, whole) => {
+    if (line.text.length <= maxChars) return [line];
+
+    const { words } = line;
+    if (words && words.length > 0) {
+      const splitWords = (part: LrcWord[], time: number): LrcLine[] => {
+        const tokens = part.map((w) => w.text);
+        const text = tokens.join(' ');
+        if (text.length <= maxChars || part.length < 2) return [{ time, text, words: part }];
+        const at = findBreakIndex(tokens, part.map((w) => w.time));
+        return [...splitWords(part.slice(0, at), time), ...splitWords(part.slice(at), part[at].time)];
+      };
+      return splitWords(words, line.time);
+    }
+
+    // Without word timings, share the line's duration in proportion to text length
+    const duration = getKaraokeLineEnd(line, whole[idx + 1]) - line.time;
+    const splitText = (tokens: string[]): string[] => {
+      const text = tokens.join(' ');
+      if (text.length <= maxChars || tokens.length < 2) return [text];
+      const at = findBreakIndex(tokens);
+      return [...splitText(tokens.slice(0, at)), ...splitText(tokens.slice(at))];
+    };
+    const parts = splitText(line.text.trim().split(/\s+/));
+    const totalChars = parts.reduce((acc, p) => acc + p.length, 0);
+    let before = 0;
+    return parts.map((text) => {
+      const time = line.time + (duration * before) / totalChars;
+      before += text.length;
+      return { time, text };
+    });
+  });
+}
+
+export const COUNTDOWN_SECONDS = 3;
+// A silent stretch this long counts as an interlude, so the singer gets a new countdown
+const INTERLUDE_SECONDS = 8;
+// How long before its first word a countdown line appears on screen
+const CUE_LEAD_SECONDS = 4;
+
+export interface KaraokeCue extends LrcLine {
+  slot: 'top' | 'bottom';
+  showAt: number;
+  hideAt: number;
+  countdown: boolean;
+}
+
+// LRC stores no end times, so estimate when the singing of a line stops
+function estimateSungEnd(line: LrcLine): number {
+  const lastWord = line.words?.[line.words.length - 1];
+  if (lastWord) return lastWord.time + 1;
+  return line.time + Math.max(3, line.text.split(/\s+/).length * 0.5);
+}
+
+/**
+ * Decides when and where each line is on screen. Lines alternate between the two rows;
+ * the first line and every line after an interlude restart on the top row with a countdown.
+ */
+export function scheduleKaraokeLines(lines: LrcLine[]): KaraokeCue[] {
+  const needsCountdown = lines.map(
+    (line, i) => i === 0 || line.time - estimateSungEnd(lines[i - 1]) >= INTERLUDE_SECONDS
+  );
+  const cues: KaraokeCue[] = [];
+
+  lines.forEach((line, i) => {
+    const prev = cues[i - 1];
+    const next = lines[i + 1];
+    const countdown = needsCountdown[i];
+
+    let showAt: number;
+    if (countdown) showAt = Math.max(0, line.time - CUE_LEAD_SECONDS);
+    // The line following a countdown line appears together with it
+    else showAt = prev.countdown ? prev.showAt : prev.time;
+
+    let hideAt = getKaraokeLineEnd(line, next);
+    // Clear the screen before the next countdown starts
+    if (next && needsCountdown[i + 1]) hideAt = Math.min(hideAt, next.time - CUE_LEAD_SECONDS);
+
+    const slot = countdown || prev.slot === 'bottom' ? 'top' : 'bottom';
+    cues.push({ ...line, slot, showAt, hideAt, countdown });
+  });
+
+  return cues;
 }
 
 export function formatTime(seconds: number): string {

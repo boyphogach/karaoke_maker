@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { History, Link2, Loader2, Play, Sparkles } from 'lucide-react';
 import type { SongHistoryItem } from '@/types';
 import { formatTime } from '@/lib/music';
@@ -12,6 +12,7 @@ interface UrlInputBarProps {
   onSelectHistory: (item: SongHistoryItem) => void;
 }
 
+/** Compact URL box for the page header: URL field, load button and a history dropdown. */
 export function UrlInputBar({
   onLoadUrl,
   isLoading,
@@ -20,6 +21,24 @@ export function UrlInputBar({
 }: UrlInputBarProps) {
   const [url, setUrl] = useState('');
   const [showHistory, setShowHistory] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  // Close the history dropdown on outside click or Escape
+  useEffect(() => {
+    if (!showHistory) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setShowHistory(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowHistory(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showHistory]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -28,63 +47,62 @@ export function UrlInputBar({
   };
 
   return (
-    <div className="bg-[#1B1B30] border border-[#312E81] rounded-xl p-4 shadow-lg">
-      <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Link2 className="w-5 h-5 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+    <div ref={rootRef} className="relative">
+      <form onSubmit={handleSubmit} className="flex items-center gap-2">
+        <div className="relative w-52 sm:w-64 lg:w-80">
+          <Link2 className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="url"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="Dán link video karaoke hoặc MV YouTube (vd: https://www.youtube.com/watch?v=...)"
+            placeholder="Dán link YouTube..."
             aria-label="URL Video YouTube"
-            className="w-full h-12 pl-11 pr-4 rounded-lg bg-[#0F0F23] border border-[#312E81] text-[#F8FAFC] placeholder-[#94A3B8]/60 focus:outline-none focus:ring-2 focus:ring-[#22C55E] focus:border-transparent transition"
+            className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#0F0F23] border border-[#312E81] text-sm text-[#F8FAFC] placeholder-[#94A3B8]/60 focus:outline-none focus:ring-2 focus:ring-[#22C55E] focus:border-transparent transition"
           />
         </div>
 
-        <div className="flex gap-2">
-          <button
-            type="submit"
-            disabled={isLoading || !url.trim()}
-            className="h-12 px-6 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 disabled:cursor-not-allowed text-[#0F172A] font-semibold flex items-center justify-center gap-2 transition cursor-pointer min-w-[140px]"
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="w-5 h-5 animate-spin" />
-                <span>Đang tải...</span>
-              </>
-            ) : (
-              <>
-                <Play className="w-5 h-5 fill-current" />
-                <span>Tải Video</span>
-              </>
-            )}
-          </button>
-
-          {history.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowHistory((v) => !v)}
-              aria-label="Lịch sử bài hát"
-              title="Lịch sử bài hát đã tải"
-              className="h-12 px-4 rounded-lg bg-[#27273B] hover:bg-[#312E81] border border-[#312E81] text-[#F8FAFC] flex items-center gap-2 transition cursor-pointer"
-            >
-              <History className="w-5 h-5 text-[#94A3B8]" />
-              <span className="hidden md:inline text-sm">Lịch sử ({history.length})</span>
-            </button>
+        <button
+          type="submit"
+          disabled={isLoading || !url.trim()}
+          className="h-9 px-3.5 rounded-lg bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 disabled:cursor-not-allowed text-[#0F172A] text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+        >
+          {isLoading ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span className="hidden sm:inline">Đang tải...</span>
+            </>
+          ) : (
+            <>
+              <Play className="w-4 h-4 fill-current" />
+              <span className="hidden sm:inline">Tải Video</span>
+            </>
           )}
-        </div>
+        </button>
+
+        {history.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowHistory((v) => !v)}
+            aria-label="Lịch sử bài hát"
+            aria-expanded={showHistory}
+            title="Lịch sử bài hát đã tải"
+            className="h-9 px-3 rounded-lg bg-[#27273B] hover:bg-[#312E81] border border-[#312E81] text-[#F8FAFC] text-sm flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <History className="w-4 h-4 text-[#94A3B8]" />
+            <span className="hidden md:inline">Lịch sử ({history.length})</span>
+          </button>
+        )}
       </form>
 
       {showHistory && history.length > 0 && (
-        <div className="mt-4 pt-4 border-t border-[#312E81]/60">
-          <div className="flex items-center justify-between mb-2.5">
+        <div className="absolute right-0 top-full mt-2 w-[min(34rem,calc(100vw-2rem))] bg-[#1B1B30] border border-[#312E81] rounded-xl p-3 shadow-2xl z-40">
+          <div className="flex items-center mb-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8] flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-[#22C55E]" />
               Bài hát gần đây (tự nhớ tone cũ)
             </span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto pr-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto pr-1">
             {history.map((item) => (
               <button
                 key={item.videoId}
@@ -94,11 +112,11 @@ export function UrlInputBar({
                   setShowHistory(false);
                   onSelectHistory(item);
                 }}
-                className="flex items-center gap-3 p-2.5 rounded-lg bg-[#0F0F23] hover:bg-[#27273B] border border-[#312E81]/50 text-left transition cursor-pointer group"
+                className="flex items-center gap-3 p-2 rounded-lg bg-[#0F0F23] hover:bg-[#27273B] border border-[#312E81]/50 text-left transition cursor-pointer group"
               >
                 <img
                   src={item.thumbnail}
-                  alt={item.title}
+                  alt=""
                   className="w-16 h-10 object-cover rounded shrink-0"
                 />
                 <div className="min-w-0 flex-1">

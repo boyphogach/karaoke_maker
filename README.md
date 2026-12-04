@@ -145,6 +145,58 @@ npm run build
 
 ---
 
+## 🎬 Hướng dẫn: Chuyển bài hát gốc trên YouTube thành Karaoke
+
+Quy trình đầy đủ gồm 6 bước. Bước 2–4 cần Python + thư viện AI (xem phần cài đặt ở trên).
+
+### Bước 1 — Mở app và nạp bài hát
+1. Chạy `npm run dev` (Windows có GPU: chạy `start-karaoke.ps1` để dùng Python venv `.venv`), mở `http://localhost:3000`.
+2. Dán link YouTube của **bản gốc có lời** (MV, audio hoặc liveshow) rồi tải video. Video được cache theo `videoId`.
+
+### Bước 2 — Tách giọng ca sĩ khỏi nhạc nền (tạo beat)
+1. Trong panel **Karaoke Creator**, chọn engine:
+   - **Demucs (htdemucs)**: ổn định, cân bằng nhạc cụ.
+   - **UVR / MDX-Net**: giọng sạch hơn, hợp bản liveshow.
+2. Bấm tách giọng. Kết quả gồm `no_vocals.wav` (beat) và `vocals.wav` (giọng hát).
+3. Khi xong, bật **Dùng bản Beat AI** để nghe thử phần beat không còn giọng ca sĩ.
+
+> Lần đầu chạy sẽ tải model nên hơi lâu. Có GPU NVIDIA sẽ nhanh hơn 5–15 lần.
+
+### Bước 3 — Tạo lời chạy theo từng từ (`.LRC`)
+Chọn **một** trong ba cách:
+
+| Cách | Khi nào dùng | Cách làm |
+|---|---|---|
+| **Căn chuẩn theo lời có sẵn** *(chính xác nhất)* | Bạn có lời chuẩn | Dán lời, mỗi câu 1 dòng, vào ô lời. Whisper giữ nguyên chính tả và chỉ căn timestamp từng từ. |
+| **AI tự nghe & tạo lời** | Chưa có lời | Để trống ô lời. AI nhận diện từ `vocals.wav` đã tách. |
+| **Tìm lời đồng bộ (LRCLIB)** | Bài phổ biến | Nhập tên bài hát để tìm, rồi bấm **Chọn**. |
+
+Chọn **ngôn ngữ** (Tiếng Việt / Tiếng Anh / Tự động) và **model Whisper**: `small` (nhanh, khuyên dùng), `medium` hoặc `turbo` (chính xác hơn nhưng cần nhiều RAM).
+
+Bạn có thể sửa nội dung `.lrc` trực tiếp ở ô văn bản (dạng `[00:12.50] Dòng lời...`).
+
+### Bước 4 — Chỉnh tone cho hợp giọng
+- Kéo thanh tone (`-12` đến `+12` nửa cung) hoặc dùng preset: *Nam trầm*, *Hạ nhẹ*, *Tone gốc*, *Tăng nhẹ*, *Nữ cao*.
+- Hoặc bật Micro để **dò tông giọng**, app sẽ gợi ý số nửa cung phù hợp.
+- Có thể chỉnh tốc độ `0.75x – 1.25x`.
+
+### Bước 5 — Nghe thử
+Phát video: lời chạy 2 dòng so le, tô màu từng từ theo nhịp. Nếu lời lệch, quay lại Bước 3 và căn lại hoặc sửa tay file `.lrc`.
+
+### Bước 6 — Xuất file karaoke
+- Chọn khung **16:9** (YouTube) hoặc **9:16** (TikTok/Shorts), cắt đoạn nếu cần, thêm watermark tên kênh.
+- Bật chuẩn hoá âm lượng `-14 LUFS` nếu đăng lên YouTube.
+- Xuất **MP4** (video có chữ chạy, dùng beat AI) hoặc **MP3 320kbps** (chỉ audio).
+- File xuất nằm ở `backend/storage/` và tự dọn sau 12 giờ, nên hãy tải về ngay.
+
+### Mẹo để kết quả tốt
+- Ưu tiên bản gốc chất lượng cao, ít tạp âm; bản liveshow nên dùng engine **MDX-Net**.
+- Có lời chuẩn thì luôn dùng **căn chuẩn theo lời có sẵn**, không dùng nhận diện tự động.
+- Tách giọng bằng AI không hoàn hảo: beat có thể còn sót nhẹ giọng ca sĩ ở đoạn hòa âm.
+- Chỉ dùng cho mục đích cá nhân, hãy tôn trọng bản quyền của bài hát khi đăng công khai.
+
+---
+
 ## 💡 Lưu ý khi sử dụng
 - **Lần đầu tải video YouTube**: Backend sẽ tự động tải `yt-dlp` vào `backend/bin/`. Nếu mạng chậm, lần đầu có thể mất thêm vài giây.
 - **Lần đầu chạy Tách giọng AI (`Demucs`) hoặc Tạo lời (`Whisper`)**: Python sẽ tải weights model về cache cục bộ (`~/.cache/`). Từ lần thứ 2 trở đi sẽ chạy trực tiếp không cần tải lại.

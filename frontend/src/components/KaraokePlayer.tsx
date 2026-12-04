@@ -3,7 +3,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Loader2, Music2, Sparkles } from 'lucide-react';
 import type { LoadedVideo } from '@/types';
-import { DetectedKey, parseLrcLines } from '@/lib/music';
+import type { LyricStyle } from '@/lib/lyricStyle';
+import { LyricLine } from '@/components/LyricLine';
+import { WatermarkOverlay } from '@/components/WatermarkOverlay';
+import { logoUrl } from '@/lib/api';
+import { backgroundUrl } from '@/lib/api';
+import { usesImageBackground, type BackgroundState } from '@/lib/background';
+import type { WatermarkStyle } from '@/lib/watermark';
+import {
+  COUNTDOWN_SECONDS,
+  DetectedKey,
+  KARAOKE_MAX_CHARS,
+  MAX_LAST_WORD_SECONDS,
+  parseLrcLines,
+  scheduleKaraokeLines,
+  splitKaraokeLines,
+} from '@/lib/music';
 
 interface KaraokePlayerProps {
   video: LoadedVideo;
@@ -16,16 +31,10 @@ interface KaraokePlayerProps {
   detectedKey: DetectedKey | null;
   lrcContent: string;
   aspectRatio: '16:9' | '9:16';
-  watermarkText: string;
+  watermark: WatermarkStyle;
+  background: BackgroundState;
+  lyricStyle: LyricStyle;
   onTimeUpdate: (time: number) => void;
-}
-
-function splitIntoSubLines(text: string, maxChars = 38): string[] {
-  const clean = text.trim();
-  if (clean.length <= maxChars) return [clean];
-  const words = clean.split(/\s+/);
-  const mid = Math.ceil(words.length / 2);
-  return [words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
 }
 
 function computeLineSweepProgress(
@@ -52,7 +61,9 @@ function computeLineSweepProgress(
     const w = words[i];
     const nextW = words[i + 1];
     const wStart = w.time;
-    const wEnd = nextW ? Math.max(wStart + 0.06, nextW.time) : Math.max(wStart + 0.2, lineEnd);
+    const wEnd = nextW
+      ? Math.max(wStart + 0.06, nextW.time)
+      : Math.max(wStart + 0.2, Math.min(lineEnd, wStart + MAX_LAST_WORD_SECONDS));
     const wChars = w.text.length + (i < words.length - 1 ? 1 : 0);
 
     if (currentTime < wStart) {
@@ -79,12 +90,20 @@ export function KaraokePlayer({
   detectedKey,
   lrcContent,
   aspectRatio,
-  watermarkText,
+  watermark,
+  background,
+  lyricStyle,
   onTimeUpdate,
 }: KaraokePlayerProps) {
   const [currentTime, setCurrentTime] = useState(0);
 
-  const lrcLines = useMemo(() => parseLrcLines(lrcContent), [lrcContent]);
+  const cues = useMemo(
+    () =>
+      scheduleKaraokeLines(
+        splitKaraokeLines(parseLrcLines(lrcContent), KARAOKE_MAX_CHARS[aspectRatio])
+      ),
+    [lrcContent, aspectRatio]
+  );
 
   // 60fps smooth time sync while video plays so the red karaoke sweep never stutters
   useEffect(() => {
@@ -131,16 +150,6 @@ export function KaraokePlayer({
     };
   }, [videoRef, streamSrc]);
 
-  const activeLineIdx = useMemo(() => {
-    if (lrcLines.length === 0) return -1;
-    let idx = -1;
-    for (let i = 0; i < lrcLines.length; i++) {
-      if (lrcLines[i].time <= currentTime) idx = i;
-      else break;
-    }
-    return idx;
-  }, [lrcLines, currentTime]);
-
   useEffect(() => {
     setCurrentTime(0);
   }, [video.id]);
@@ -164,6 +173,8 @@ export function KaraokePlayer({
             <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-[#4338CA]/30 border border-[#4338CA] text-[#E0E7FF] flex items-center gap-1.5">
               <Music2 className="w-3.5 h-3.5" />
               Key: {detectedKey.label}
+              {detectedKey.confidence !== undefined &&
+                ` (${Math.round(detectedKey.confidence * 100)}%)`}
             </span>
           )}
           <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[#22C55E]/15 border border-[#22C55E]/50 text-[#22C55E]">
@@ -188,7 +199,7 @@ export function KaraokePlayer({
         <div
           className={`relative w-full ${
             aspectRatio === '9:16' ? 'max-w-[360px] aspect-[9/16]' : 'aspect-video'
-          } bg-black overflow-hidden`}
+          } bg-black overflow-hidden [container-type:inline-size]`}
         >
           <video
             ref={videoRef}
@@ -204,97 +215,96 @@ export function KaraokePlayer({
             className="w-full h-full object-cover"
           />
 
-          {/* Watermark Preview */}
-          {watermarkText.trim() && (
-            <div className="absolute top-3 right-3 px-2.5 py-1 rounded bg-black/55 text-white/90 text-xs font-medium pointer-events-none backdrop-blur-xs">
-              {watermarkText}
-            </div>
+          {/* Still-image background: covers the video picture but leaves the native control strip usable */}
+          {usesImageBackground(background) && background.image && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={backgroundUrl(background.image.filename)}
+              alt=""
+              draggable={false}
+              className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+              style={{ clipPath: 'inset(0 0 48px 0)' }}
+            />
           )}
 
+          {/* Watermark preview (same layout as the exported video) */}
+          <WatermarkOverlay
+            style={watermark}
+            aspectRatio={aspectRatio}
+            logoSrc={watermark.logo ? logoUrl(watermark.logo.filename) : null}
+          />
+
           {/* Synced LRC Karaoke Overlay (60fps Alternating Top-Left / Bottom-Right, White -> Red Sweep) */}
-          {lrcLines.length > 0 && (() => {
-            // Before the first line starts, show lines 0 & 1 waiting if within 5s of start
-            const effectiveIdx = activeLineIdx >= 0 ? activeLineIdx : currentTime >= Math.max(0, lrcLines[0].time - 5) ? 0 : -1;
-            if (effectiveIdx < 0) return null;
+          {cues.length > 0 && (() => {
+            const visible = cues.filter((c) => currentTime >= c.showAt && currentTime < c.hideAt);
+            if (visible.length === 0) return null;
 
-            const isEvenActive = effectiveIdx % 2 === 0;
-            const topIdx = isEvenActive ? effectiveIdx : effectiveIdx + 1;
-            const bottomIdx = isEvenActive ? effectiveIdx + 1 : effectiveIdx;
+            // Digit to show: 3, 2, 1 during the last seconds before a countdown line starts
+            const counting = visible.find(
+              (c) => c.countdown && c.time > currentTime && c.time - currentTime <= COUNTDOWN_SECONDS
+            );
+            const countdownDigit = counting ? Math.ceil(counting.time - currentTime) : null;
 
-            const renderSlot = (lineIdx: number, align: 'left' | 'right') => {
-              const line = lrcLines[lineIdx];
-              if (!line) return <div className="h-9 sm:h-11" />;
+            // Font size follows the player width, in the same proportion as the exported video
+            const fontSize = aspectRatio === '9:16' ? '4.8cqw' : '3.45cqw';
 
-              const isActive = lineIdx === activeLineIdx;
-              const nextLine = lrcLines[lineIdx + 1];
-              const lineEnd = nextLine ? Math.min(nextLine.time, line.time + 8) : line.time + 5;
-              const overallProgress = isActive
-                ? computeLineSweepProgress(line, lineEnd, currentTime)
-                : 0;
+            const renderSlot = (slot: 'top' | 'bottom') => {
+              const line = visible.find((c) => c.slot === slot);
+              // An empty slot keeps its height so the other row never moves
+              if (!line) {
+                return (
+                  <div
+                    className="leading-tight"
+                    style={{ fontSize: `calc(${fontSize} * ${lyricStyle.sizeScale})` }}
+                  >
+                    &nbsp;
+                  </div>
+                );
+              }
 
-              const subLines = splitIntoSubLines(line.text, 36);
-              const totalChars = Math.max(1, subLines.reduce((acc, s) => acc + s.length, 0));
-              let charCursor = 0;
+              const align =
+                lyricStyle.layout === 'center'
+                  ? 'self-center'
+                  : lyricStyle.layout === 'left'
+                  ? 'self-start'
+                  : slot === 'top'
+                  ? 'self-start'
+                  : 'self-end';
 
               return (
-                <div
-                  className={`flex flex-col gap-0.5 max-w-[92%] ${
-                    align === 'left' ? 'self-start items-start text-left' : 'self-end items-end text-right'
-                  }`}
-                >
-                  {subLines.map((sub, sIdx) => {
-                    const startFrac = charCursor / totalChars;
-                    charCursor += sub.length;
-                    const endFrac = charCursor / totalChars;
-                    const subPct = !isActive
-                      ? 0
-                      : overallProgress <= startFrac
-                      ? 0
-                      : overallProgress >= endFrac
-                      ? 100
-                      : ((overallProgress - startFrac) / Math.max(0.01, endFrac - startFrac)) * 100;
-
-                    return (
-                      <div key={`${lineIdx}-${sIdx}`} className="relative inline-block leading-tight">
-                        {/* Inactive: crisp white with dark indigo outline */}
-                        <span
-                          className="block text-xl sm:text-3xl font-extrabold text-white"
-                          style={{
-                            fontFamily: '"Segoe UI", Arial, sans-serif',
-                            WebkitTextStroke: '4px #1E1042',
-                            paintOrder: 'stroke fill',
-                            textShadow: '0 3px 8px rgba(0,0,0,0.85)',
-                          }}
-                        >
-                          {sub}
-                        </span>
-                        {/* Active sweep: smooth red with crisp white outline */}
-                        {subPct > 0 && (
-                          <span
-                            aria-hidden="true"
-                            className="block text-xl sm:text-3xl font-extrabold text-[#EA2E22] absolute inset-0"
-                            style={{
-                              fontFamily: '"Segoe UI", Arial, sans-serif',
-                              WebkitTextStroke: '3px #FFFFFF',
-                              paintOrder: 'stroke fill',
-                              clipPath: `inset(0 ${100 - subPct}% 0 0)`,
-                              willChange: 'clip-path',
-                            }}
-                          >
-                            {sub}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                <LyricLine
+                  text={line.text}
+                  sweepPct={computeLineSweepProgress(line, line.hideAt, currentTime) * 100}
+                  style={lyricStyle}
+                  fontSize={fontSize}
+                  className={align}
+                />
               );
             };
 
             return (
-              <div className="absolute bottom-14 sm:bottom-16 inset-x-[6%] flex flex-col gap-1.5 pointer-events-none select-none">
-                {renderSlot(topIdx, 'left')}
-                {renderSlot(bottomIdx, 'right')}
+              <div
+                className="absolute inset-x-[6%] flex flex-col gap-1.5 pointer-events-none select-none"
+                style={{ bottom: `calc(3.75rem + ${lyricStyle.raise}%)` }}
+              >
+                {countdownDigit !== null && (
+                  <span
+                    key={countdownDigit}
+                    data-countdown
+                    className="absolute bottom-full left-0 font-extrabold leading-tight origin-bottom-left animate-[countdown-pop_250ms_ease-out]"
+                    style={{
+                      fontSize: `calc(${aspectRatio === '9:16' ? '6.2cqw' : '4.5cqw'} * ${lyricStyle.sizeScale})`,
+                      fontFamily: `"${lyricStyle.fontFamily}", Arial, sans-serif`,
+                      color: lyricStyle.activeColor,
+                      WebkitTextStroke: `${(0.12 * lyricStyle.outlineScale).toFixed(3)}em ${lyricStyle.outlineColor}`,
+                      paintOrder: 'stroke fill',
+                    }}
+                  >
+                    {countdownDigit}
+                  </span>
+                )}
+                {renderSlot('top')}
+                {renderSlot('bottom')}
               </div>
             );
           })()}

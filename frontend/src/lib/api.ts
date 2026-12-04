@@ -6,6 +6,8 @@ import type {
   VocalProfile,
 } from '@/types';
 
+import type { DetectedKey } from '@/lib/music';
+
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || '';
 
@@ -42,6 +44,11 @@ export async function getAiStatus(): Promise<{
     audioSeparatorAvailable: boolean;
     whisperAvailable: boolean;
   }>(res);
+}
+
+export async function fetchSongKey(videoId: string): Promise<DetectedKey> {
+  const res = await fetch(`${API_BASE}/api/videos/${videoId}/key`);
+  return handleJson<DetectedKey>(res);
 }
 
 export async function startVocalSeparation(
@@ -124,4 +131,33 @@ export async function searchLyrics(query: string): Promise<LrclibResult[]> {
   );
   const data = await handleJson<{ results: LrclibResult[] }>(res);
   return data.results;
+}
+
+export function logoUrl(filename: string): string {
+  return `${API_BASE}/api/export/logo/${encodeURIComponent(filename)}`; // 'default' is the bundled icon
+}
+
+export function backgroundUrl(filename: string): string {
+  return `${API_BASE}/api/export/background/${encodeURIComponent(filename)}`;
+}
+
+/** Uploads a still image (already cropped) used instead of the video picture on export. */
+export async function uploadBackground(
+  file: Blob,
+  name = 'background.jpg'
+): Promise<{ filename: string; width: number; height: number }> {
+  const form = new FormData();
+  form.append('image', file, name);
+  const res = await fetch(`${API_BASE}/api/export/background-upload`, { method: 'POST', body: form });
+  return handleJson<{ filename: string; width: number; height: number }>(res);
+}
+
+export async function uploadLogo(
+  file: Blob,
+  name = 'logo.png'
+): Promise<{ filename: string; width: number; height: number }> {
+  const form = new FormData();
+  form.append('logo', file, name);
+  const res = await fetch(`${API_BASE}/api/export/logo-upload`, { method: 'POST', body: form });
+  return handleJson<{ filename: string; width: number; height: number }>(res);
 }

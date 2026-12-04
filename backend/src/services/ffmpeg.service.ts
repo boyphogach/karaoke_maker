@@ -5,9 +5,13 @@ import path from 'node:path';
 import { nanoid } from 'nanoid';
 import { ExportJob, ExportOptions } from '../types/index.js';
 import { lrcToAss } from './lyrics.service.js';
+import { planWatermark, probeVideoSize } from './watermark.service.js';
 import {
   COVERS_DIR,
   EXPORTS_DIR,
+  ASSETS_DIR,
+  BACKGROUNDS_DIR,
+  LOGOS_DIR,
   ensureStorageDirs,
   updateHistoryTone,
 } from './storage.service.js';
@@ -32,13 +36,6 @@ function parseTimeToSeconds(timeStr: string): number {
   const parts = timeStr.split(':').map(Number);
   if (parts.length !== 3) return 0;
   return parts[0] * 3600 + parts[1] * 60 + parts[2];
-}
-
-function escapeDrawtext(text: string): string {
-  return text
-    .replace(/\\/g, '\\\\')
-    .replace(/:/g, '\\:')
-    .replace(/'/g, "\\'");
 }
 
 function escapeAssFilterPath(filePath: string): string {
@@ -135,8 +132,40 @@ async function runFfmpegExport(
       coverIdx = inputIdx++;
     }
 
-    if (options.trimEnd && options.trimEnd > trimStart) {
-      args.push('-t', String(options.trimEnd - trimStart));
+    // Watermark logo (still image, repeated for the whole video by the overlay filter)
+    const wm = options.watermark;
+    const logoPath =
+      options.format === 'mp4' && wm?.logoFilename
+        ? wm.logoFilename === 'default'
+          ? path.join(ASSETS_DIR, 'default-logo.png')
+          : path.join(LOGOS_DIR, path.basename(wm.logoFilename))
+        : undefined;
+    const hasLogo = Boolean(logoPath && fs.existsSync(logoPath));
+    let logoIdx = -1;
+    if (hasLogo && logoPath) {
+      args.push('-i', logoPath);
+      logoIdx = inputIdx++;
+    }
+
+    // Still-image mode: the picture replaces the source frames (the source file only supplies audio)
+    const imagePath =
+      options.format === 'mp4' && options.background?.mode === 'image' && options.background.imageFilename
+        ? path.join(BACKGROUNDS_DIR, path.basename(options.background.imageFilename))
+        : undefined;
+    if (options.background?.mode === 'image' && (!imagePath || !fs.existsSync(imagePath))) {
+      throw new Error('Không tìm thấy ảnh nền đã chọn, hãy tải lại ảnh.');
+    }
+    let imageIdx = -1;
+    if (imagePath) {
+      args.push('-loop', '1', '-framerate', '30', '-i', imagePath);
+      imageIdx = inputIdx++;
+    }
+
+    if (imagePath) {
+      // A looped image never ends, so the length must be set explicitly
+      args.push('-t', (effectiveDuration / tempo).toFixed(3));
+    } else if (options.trimEnd && options.trimEnd > trimStart) {
+      args.push('-t', ((options.trimEnd - trimStart) / tempo).toFixed(3));
     }
 
     // Build Audio Filter
@@ -176,31 +205,62 @@ async function runFfmpegExport(
     } else {
       // MP4 export: Build Video Filters if needed
       const videoSteps: string[] = [];
-      if (Math.abs(tempo - 1) > 0.005) {
-        videoSteps.push(`setpts=PTS/${tempo.toFixed(4)}`);
-      }
-      if (options.aspectRatio === '9:16') {
+      const outW = options.aspectRatio === '9:16' ? 1080 : 1920;
+      const outH = options.aspectRatio === '9:16' ? 1920 : 1080;
+      const videoSrc = imageIdx >= 0 ? `[${imageIdx}:v]` : '[0:v]';
+      if (imageIdx >= 0) {
+        videoSteps.push(
+          `scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH},setsar=1,fps=30,format=yuv420p`
+        );
+      } else if (options.aspectRatio === '9:16') {
         videoSteps.push('crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920');
       }
       if (options.lrcContent && options.lrcContent.trim().length > 0) {
-        const assContent = lrcToAss(options.lrcContent, trimStart, options.aspectRatio);
+        const assContent = lrcToAss(options.lrcContent, trimStart, options.aspectRatio, options.lyricStyle);
         const assPath = path.join(EXPORTS_DIR, `${jobId}.ass`);
         fs.writeFileSync(assPath, assContent, 'utf-8');
         tempFiles.push(assPath);
         videoSteps.push(`ass='${escapeAssFilterPath(assPath)}'`);
       }
-      if (options.watermarkText && options.watermarkText.trim().length > 0) {
-        const safeText = escapeDrawtext(options.watermarkText.trim());
-        videoSteps.push(
-          `drawtext=text='${safeText}':fontsize=26:fontcolor=white@0.9:box=1:boxcolor=black@0.45:boxborderw=10:x=w-tw-28:y=28`
-        );
+      // Keep after the subtitle filter: lyric times are on the original speed
+      if (Math.abs(tempo - 1) > 0.005) {
+        videoSteps.push(`setpts=PTS/${tempo.toFixed(4)}`);
+      }
+      let logoOverlay: { x: number; y: number; width: number; height: number; circle: boolean } | null = null;
+      if (wm) {
+        // Output size: portrait is cropped and scaled to 1080x1920, landscape keeps the source size
+        const size =
+          imageIdx >= 0 || options.aspectRatio === '9:16'
+            ? { width: outW, height: outH }
+            : (await probeVideoSize(video.filePath)) ?? { width: 1920, height: 1080 };
+        const plan = planWatermark(wm, size.width, size.height, hasLogo);
+        if (plan.assContent) {
+          const wmAssPath = path.join(EXPORTS_DIR, `${jobId}_wm.ass`);
+          fs.writeFileSync(wmAssPath, plan.assContent, 'utf-8');
+          tempFiles.push(wmAssPath);
+          videoSteps.push(`ass='${escapeAssFilterPath(wmAssPath)}'`);
+        }
+        logoOverlay = plan.logo;
       }
 
-      if (videoSteps.length > 0) {
-        filterComplexParts.push(`[0:v]${videoSteps.join(',')}[vout]`);
+      if (videoSteps.length > 0 || (logoOverlay && logoIdx >= 0)) {
+        if (logoOverlay && logoIdx >= 0 && wm) {
+          const { width: lw, height: lh } = logoOverlay;
+          const fit = `scale=${lw}:${lh}:force_original_aspect_ratio=increase,crop=${lw}:${lh},format=rgba`;
+          // Round logo: multiply alpha by an anti-aliased disc
+          const round = logoOverlay.circle
+            ? `,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*clip(${lh / 2}-hypot(X-${lw / 2}+0.5\,Y-${lh / 2}+0.5)+0.5\,0\,1)'`
+            : '';
+          filterComplexParts.push(`${videoSrc}${videoSteps.length > 0 ? videoSteps.join(',') : 'null'}[vbase]`);
+          filterComplexParts.push(`[${logoIdx}:v]${fit}${round},colorchannelmixer=aa=${wm.opacity.toFixed(2)}[wm]`);
+          filterComplexParts.push(`[vbase][wm]overlay=${logoOverlay.x}:${logoOverlay.y}[vout]`);
+        } else {
+          filterComplexParts.push(`${videoSrc}${videoSteps.join(',')}[vout]`);
+        }
         args.push('-filter_complex', filterComplexParts.join(';'));
         args.push('-map', '[vout]');
         args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p');
+        if (imageIdx >= 0) args.push('-tune', 'stillimage');
       } else {
         if (filterComplexParts.length > 0) {
           args.push('-filter_complex', filterComplexParts.join(';'));

@@ -8,6 +8,9 @@ export const DOWNLOADS_DIR = path.join(STORAGE_DIR, 'downloads');
 export const EXPORTS_DIR = path.join(STORAGE_DIR, 'exports');
 export const STEMS_DIR = path.join(STORAGE_DIR, 'stems');
 export const COVERS_DIR = path.join(STORAGE_DIR, 'covers');
+export const LOGOS_DIR = path.join(STORAGE_DIR, 'logos'); // kept permanently, unlike covers/exports
+export const BACKGROUNDS_DIR = path.join(STORAGE_DIR, 'backgrounds'); // still images for image-mode export
+export const ASSETS_DIR = path.join(ROOT_DIR, 'assets'); // bundled files such as the default logo
 export const DATA_DIR = path.join(STORAGE_DIR, 'data');
 export const BIN_DIR = path.join(ROOT_DIR, 'bin');
 
@@ -21,6 +24,8 @@ export function ensureStorageDirs(): void {
     EXPORTS_DIR,
     STEMS_DIR,
     COVERS_DIR,
+    LOGOS_DIR,
+    BACKGROUNDS_DIR,
     DATA_DIR,
     BIN_DIR,
   ]) {

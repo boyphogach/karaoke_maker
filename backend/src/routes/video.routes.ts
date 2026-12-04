@@ -5,6 +5,7 @@ import {
   checkAudioSeparatorAvailable,
   checkDemucsAvailable,
   checkWhisperAvailable,
+  detectSongKey,
   getStemJob,
   getTranscribeJob,
   startTranscribeJob,
@@ -110,6 +111,16 @@ router.get('/:id/beat', (req, res) => {
     return;
   }
   streamFileWithRange(video.beatAudioPath, 'audio/wav', req, res);
+});
+
+router.get('/:id/key', async (req, res) => {
+  try {
+    res.json(await detectSongKey(req.params.id));
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Không thể dò tone bài hát',
+    });
+  }
 });
 
 router.post('/:id/separate', (req, res) => {

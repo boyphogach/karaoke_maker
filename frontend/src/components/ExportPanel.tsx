@@ -9,7 +9,11 @@ import {
   Music,
   Sparkles,
 } from 'lucide-react';
+import { BackgroundPicker } from '@/components/BackgroundPicker';
 import { API_BASE, startExport } from '@/lib/api';
+import { toExportBackground, type BackgroundState } from '@/lib/background';
+import type { LyricStyle } from '@/lib/lyricStyle';
+import { toExportWatermark, type WatermarkStyle } from '@/lib/watermark';
 import type { JobProgressEvent, LoadedVideo } from '@/types';
 
 interface ExportPanelProps {
@@ -22,8 +26,10 @@ interface ExportPanelProps {
   lrcContent: string;
   aspectRatio: '16:9' | '9:16';
   onAspectRatioChange: (r: '16:9' | '9:16') => void;
-  watermarkText: string;
-  onWatermarkChange: (text: string) => void;
+  watermark: WatermarkStyle;
+  background: BackgroundState;
+  onBackgroundChange: (b: BackgroundState) => void;
+  lyricStyle: LyricStyle;
   coverAudioFilename: string | null;
 }
 
@@ -37,8 +43,10 @@ export function ExportPanel({
   lrcContent,
   aspectRatio,
   onAspectRatioChange,
-  watermarkText,
-  onWatermarkChange,
+  watermark,
+  background,
+  onBackgroundChange,
+  lyricStyle,
   coverAudioFilename,
 }: ExportPanelProps) {
   const [format, setFormat] = useState<'mp4' | 'mp3'>('mp4');
@@ -47,6 +55,8 @@ export function ExportPanel({
 
   const [exportJob, setExportJob] = useState<JobProgressEvent | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+
+  const exportWatermark = toExportWatermark(watermark);
 
   const handleExport = async () => {
     setExportError(null);
@@ -61,9 +71,11 @@ export function ExportPanel({
         trimEnd: trimEnd > trimStart && trimEnd < video.duration ? trimEnd : undefined,
         format,
         aspectRatio,
-        watermarkText: watermarkText.trim() || undefined,
+        watermark: exportWatermark,
+        background: format === 'mp4' ? toExportBackground(background) : undefined,
         useVocalRemoved,
         lrcContent: lrcContent.trim() || undefined,
+        lyricStyle,
         coverAudioFilename:
           includeCover && coverAudioFilename ? coverAudioFilename : undefined,
       });
@@ -161,21 +173,21 @@ export function ExportPanel({
         )}
       </div>
 
+      {format === 'mp4' && (
+        <BackgroundPicker value={background} onChange={onBackgroundChange} aspectRatio={aspectRatio} />
+      )}
+
       {/* Watermark */}
       {format === 'mp4' && (
-        <div>
-          <label className="block text-xs text-[#94A3B8] mb-1.5">
-            Watermark / Nhãn kênh cá nhân (tuỳ chọn)
-          </label>
-          <input
-            type="text"
-            value={watermarkText}
-            onChange={(e) => onWatermarkChange(e.target.value)}
-            placeholder="Ví dụ: @KenhKaraokeCuaToi • Tone -2"
-            maxLength={60}
-            className="w-full h-10 px-3 rounded-lg bg-[#0F0F23] border border-[#312E81] text-xs text-[#F8FAFC] placeholder-[#94A3B8]/50"
-          />
-        </div>
+        <p className="text-xs text-[#94A3B8]">
+          Watermark:{' '}
+          <strong className="text-[#F8FAFC]">
+            {exportWatermark
+              ? [watermark.logo ? 'logo' : null, watermark.text.trim() || null].filter(Boolean).join(' + ')
+              : 'đang tắt'}
+          </strong>{' '}
+          (chỉnh ở tab Watermark)
+        </p>
       )}
 
       {/* Toggles */}

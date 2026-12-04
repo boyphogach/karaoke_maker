@@ -75,3 +75,8 @@ input[type="range"].studio-slider::-webkit-slider-thumb:hover {
 ::-webkit-scrollbar-thumb:hover {
   background: #4338CA;
 }
+
+@keyframes countdown-pop {
+  from { transform: scale(1.4); }
+  to { transform: scale(1); }
+}

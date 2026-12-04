@@ -29,6 +29,22 @@ function updateStemJob(jobId: string, patch: Partial<StemJob>): void {
   stemEvents.emit(`job:${jobId}`, next);
 }
 
+// Where the AI libraries live: PYTHON_BIN, else a .venv next to the project or the backend, else PATH
+function findPython(): string {
+  const fromEnv = process.env.PYTHON_BIN?.trim();
+  if (fromEnv) return fromEnv;
+
+  const exe = process.platform === 'win32' ? path.join('Scripts', 'python.exe') : path.join('bin', 'python');
+  for (const base of [path.resolve(process.cwd(), '..'), path.resolve(process.cwd(), '..', '..')]) {
+    const candidate = path.join(base, '.venv', exe);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return 'python';
+}
+
+const PYTHON = findPython();
+console.log(`[python] using ${PYTHON}`);
+
 function runProcess(cmd: string, args: string[]): Promise<{ code: number; stderr: string }> {
   return new Promise((resolve) => {
     const proc = spawn(cmd, args, { windowsHide: true });
@@ -46,18 +62,87 @@ function runProcess(cmd: string, args: string[]): Promise<{ code: number; stderr
 }
 
 export async function checkDemucsAvailable(): Promise<boolean> {
-  const res = await runProcess('python', ['-m', 'demucs', '--help']);
+  const res = await runProcess(PYTHON, ['-m', 'demucs', '--help']);
   return res.code === 0;
 }
 
 export async function checkAudioSeparatorAvailable(): Promise<boolean> {
-  const res = await runProcess('python', ['-c', 'import audio_separator']);
+  const res = await runProcess(PYTHON, ['-c', 'import audio_separator']);
   return res.code === 0;
 }
 
 export async function checkWhisperAvailable(): Promise<boolean> {
-  const res = await runProcess('python', ['-c', 'import whisper']);
+  const res = await runProcess(PYTHON, ['-c', 'import whisper']);
   return res.code === 0;
+}
+
+export interface SongKeyResult {
+  keyIndex: number;
+  mode: 'Major' | 'Minor';
+  label: string;
+  confidence: number;
+  tuningCents: number;
+  alternatives: { label: string; score: number }[];
+}
+
+const keyInflight = new Map<string, Promise<SongKeyResult>>();
+
+// Detects the song key with librosa (scripts/detect_key.py); the result is cached on disk per video.
+export function detectSongKey(videoId: string): Promise<SongKeyResult> {
+  const existing = keyInflight.get(videoId);
+  if (existing) return existing;
+  const task = processDetectKey(videoId).finally(() => keyInflight.delete(videoId));
+  keyInflight.set(videoId, task);
+  return task;
+}
+
+async function processDetectKey(videoId: string): Promise<SongKeyResult> {
+  const video = getCachedVideo(videoId);
+  if (!video) throw new Error('Không tìm thấy video đã tải.');
+
+  const outDir = path.join(STEMS_DIR, video.id);
+  const cacheFile = path.join(outDir, 'key.json');
+  if (fs.existsSync(cacheFile)) {
+    try {
+      return JSON.parse(fs.readFileSync(cacheFile, 'utf-8')) as SongKeyResult;
+    } catch {
+      // corrupt cache: recompute
+    }
+  }
+
+  fs.mkdirSync(outDir, { recursive: true });
+  const wav = path.join(outDir, 'key_input.wav');
+  try {
+    const extractRes = await runProcess('ffmpeg', [
+      '-y', '-i', video.filePath, '-vn', '-ac', '1', '-ar', '22050', '-t', '240', wav,
+    ]);
+    if (extractRes.code !== 0 || !fs.existsSync(wav)) {
+      throw new Error('Không thể trích xuất audio để dò tone.');
+    }
+
+    const scriptPath = path.resolve(process.cwd(), 'scripts', 'detect_key.py');
+    const stdout = await new Promise<string>((resolve, reject) => {
+      const proc = spawn(PYTHON, [scriptPath, wav], {
+        windowsHide: true,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+      });
+      let out = '';
+      let err = '';
+      proc.stdout.on('data', (d) => (out += d.toString()));
+      proc.stderr.on('data', (d) => (err = (err + d.toString()).slice(-1000)));
+      proc.on('close', (code) =>
+        code === 0 ? resolve(out) : reject(new Error(`Dò tone thất bại (code ${code}): ${err.slice(-400)}`))
+      );
+      proc.on('error', reject);
+    });
+
+    const line = stdout.trim().split(/\r?\n/).pop() ?? '';
+    const result = JSON.parse(line) as SongKeyResult;
+    fs.writeFileSync(cacheFile, JSON.stringify(result), 'utf-8');
+    return result;
+  } finally {
+    fs.rmSync(wav, { force: true });
+  }
 }
 
 export function startVocalRemovalJob(
@@ -162,7 +247,7 @@ async function processVocalRemoval(
     const scriptPath = path.resolve(process.cwd(), 'scripts', scriptFile);
     await new Promise<void>((resolve, reject) => {
       const proc = spawn(
-        'python',
+        PYTHON,
         [scriptPath, rawWav, outDir],
         {
           windowsHide: true,
@@ -331,8 +416,10 @@ async function processTranscribe(
     await new Promise<void>((resolve, reject) => {
       const args = [scriptPath, tempWav!, outLrc, language, safeModel];
       if (refLyricsPath) args.push(refLyricsPath);
+      // Raw (un-normalised) vocals let the script find where singing really is
+      if (refLyricsPath && isUsingSeparatedVocals) args.push(sourceInput);
       const proc = spawn(
-        'python',
+        PYTHON,
         args,
         {
           windowsHide: true,

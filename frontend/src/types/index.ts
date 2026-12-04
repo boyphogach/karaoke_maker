@@ -1,3 +1,5 @@
+import type { LyricStyle } from '@/lib/lyricStyle';
+
 export interface LoadedVideo {
   id: string;
   youtubeUrl: string;
@@ -60,9 +62,24 @@ export interface ExportOptionsPayload {
   trimEnd?: number;
   format: 'mp4' | 'mp3';
   aspectRatio: '16:9' | '9:16';
-  watermarkText?: string;
+  watermark?: {
+    text: string;
+    logoFilename: string | null;
+    logoAspect: number | null;
+    logoShape: "circle" | "square";
+    position: "top-left" | "top-right" | "bottom-left" | "bottom-right";
+    layout: "side" | "stack";
+    opacity: number;
+    sizeScale: number;
+    textColor: string;
+    fontFamily: string;
+    bold: boolean;
+    shadow: boolean;
+  };
+  background?: { mode: "video" | "image"; imageFilename: string | null };
   useVocalRemoved: boolean;
   lrcContent?: string;
+  lyricStyle?: LyricStyle;
   coverAudioFilename?: string;
 }
 

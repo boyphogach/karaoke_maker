@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic2, Music4, PlayCircle, Sliders } from 'lucide-react';
+import { Download, Mic2, Music4, PlayCircle, Sliders, Stamp, Type, Wand2 } from 'lucide-react';
 import { ExportPanel } from '@/components/ExportPanel';
+import { DEFAULT_BACKGROUND, type BackgroundState } from '@/lib/background';
 import { KaraokeCreatorPanel } from '@/components/KaraokeCreatorPanel';
 import { KaraokePlayer } from '@/components/KaraokePlayer';
 import { MicPitchDetector } from '@/components/MicPitchDetector';
@@ -10,8 +11,24 @@ import { ToneControlPanel } from '@/components/ToneControlPanel';
 import { UrlInputBar } from '@/components/UrlInputBar';
 import { useCoverRecorder } from '@/hooks/useCoverRecorder';
 import { usePitchShifter } from '@/hooks/usePitchShifter';
+import { LyricStylePanel } from '@/components/LyricStylePanel';
+import { WatermarkPanel } from '@/components/WatermarkPanel';
+import {
+  DEFAULT_WATERMARK,
+  loadWatermark,
+  saveWatermark,
+  type WatermarkStyle,
+} from '@/lib/watermark';
+import {
+  DEFAULT_LYRIC_STYLE,
+  loadLyricStyle,
+  saveLyricStyle,
+  type LyricStyle,
+} from '@/lib/lyricStyle';
+import type { DetectedKey } from '@/lib/music';
 import {
   fetchHistory,
+  fetchSongKey,
   fetchVocalProfile,
   getAiStatus,
   loadYoutubeVideo,
@@ -20,7 +37,18 @@ import {
 } from '@/lib/api';
 import type { LoadedVideo, SongHistoryItem, VocalProfile } from '@/types';
 
+type TabId = 'tone' | 'beat' | 'lyrics' | 'watermark' | 'export';
+
+const TABS: { id: TabId; label: string; Icon: typeof Sliders }[] = [
+  { id: 'tone', label: 'Chỉnh tone', Icon: Sliders },
+  { id: 'beat', label: 'Tách beat & tạo lời', Icon: Wand2 },
+  { id: 'lyrics', label: 'Chỉnh lời', Icon: Type },
+  { id: 'watermark', label: 'Watermark', Icon: Stamp },
+  { id: 'export', label: 'Xuất', Icon: Download },
+];
+
 export default function HomePage() {
+  const [activeTab, setActiveTab] = useState<TabId>('tone');
   const [video, setVideo] = useState<LoadedVideo | null>(null);
   const [isLoadingVideo, setIsLoadingVideo] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -35,7 +63,27 @@ export default function HomePage() {
   const [useVocalRemoved, setUseVocalRemoved] = useState(false);
   const [lrcContent, setLrcContent] = useState('');
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16'>('16:9');
-  const [watermarkText, setWatermarkText] = useState('');
+  const [background, setBackground] = useState<BackgroundState>(DEFAULT_BACKGROUND);
+  const [watermark, setWatermark] = useState<WatermarkStyle>(DEFAULT_WATERMARK);
+  const [watermarkLoaded, setWatermarkLoaded] = useState(false);
+  useEffect(() => {
+    setWatermark(loadWatermark());
+    setWatermarkLoaded(true);
+  }, []);
+  useEffect(() => {
+    if (watermarkLoaded) saveWatermark(watermark);
+  }, [watermark, watermarkLoaded]);
+  const [lyricStyle, setLyricStyle] = useState<LyricStyle>(DEFAULT_LYRIC_STYLE);
+  const [lyricStyleLoaded, setLyricStyleLoaded] = useState(false);
+
+  // localStorage only exists in the browser, so load the saved style after mount
+  useEffect(() => {
+    setLyricStyle(loadLyricStyle());
+    setLyricStyleLoaded(true);
+  }, []);
+  useEffect(() => {
+    if (lyricStyleLoaded) saveLyricStyle(lyricStyle);
+  }, [lyricStyle, lyricStyleLoaded]);
 
   const [history, setHistory] = useState<SongHistoryItem[]>([]);
   const [savedProfile, setSavedProfile] = useState<VocalProfile | null>(null);
@@ -99,7 +147,24 @@ export default function HomePage() {
 
   const pitchEnabled = semitones !== 0 || tempo !== 1 || useVocalRemoved;
 
-  const { isDecoding, detectedKey } = usePitchShifter({
+  // Backend (librosa) key is more accurate; the in-browser estimate is only a fallback.
+  const [serverKey, setServerKey] = useState<DetectedKey | null>(null);
+  const videoId = video?.id ?? null;
+  useEffect(() => {
+    setServerKey(null);
+    if (!videoId) return;
+    let cancelled = false;
+    void fetchSongKey(videoId)
+      .then((k) => {
+        if (!cancelled) setServerKey(k);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [videoId]);
+
+  const { isDecoding, detectedKey: browserKey } = usePitchShifter({
     videoRef,
     audioSourceUrl,
     semitones,
@@ -107,12 +172,13 @@ export default function HomePage() {
     volume,
     enabled: pitchEnabled,
   });
+  const detectedKey = serverKey ?? browserKey;
 
   return (
     <div className="min-h-screen flex flex-col">
       {/* Header */}
       <header className="border-b border-[#312E81]/60 bg-[#0F0F23]/90 backdrop-blur-md sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 min-h-16 py-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#4338CA] to-[#22C55E] flex items-center justify-center shadow-lg shadow-[#22C55E]/20">
               <Mic2 className="w-5 h-5 text-white" />
@@ -127,26 +193,26 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
+          <div className="flex items-center gap-3 text-xs text-[#94A3B8]">
             {savedProfile && (
-              <span className="px-3 py-1 rounded-full bg-[#1B1B30] border border-[#312E81] text-[#F8FAFC]">
+              <span className="hidden lg:inline px-3 py-1 rounded-full bg-[#1B1B30] border border-[#312E81] text-[#F8FAFC]">
                 Giọng: <strong className="text-[#22C55E]">{savedProfile.centerNote}</strong>
               </span>
             )}
+            <UrlInputBar
+              onLoadUrl={(u) => handleLoadUrl(u)}
+              isLoading={isLoadingVideo}
+              history={history}
+              onSelectHistory={(item) =>
+                handleLoadUrl(item.youtubeUrl, item.lastSemitones, item.lastTempo)
+              }
+            />
           </div>
         </div>
       </header>
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
-        <UrlInputBar
-          onLoadUrl={(u) => handleLoadUrl(u)}
-          isLoading={isLoadingVideo}
-          history={history}
-          onSelectHistory={(item) =>
-            handleLoadUrl(item.youtubeUrl, item.lastSemitones, item.lastTempo)
-          }
-        />
 
         {loadError && (
           <div className="p-4 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/40 text-sm text-[#EF4444]">
@@ -193,81 +259,164 @@ export default function HomePage() {
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left Column: Player + Karaoke Creator + Export */}
-            <div className="lg:col-span-7 space-y-6">
-              <KaraokePlayer
-                video={video}
-                videoRef={videoRef}
-                streamSrc={resolveBackendUrl(video.streamUrl)}
-                semitones={semitones}
-                tempo={tempo}
-                useVocalRemoved={useVocalRemoved}
-                isDecodingAudio={isDecoding}
-                detectedKey={detectedKey}
-                lrcContent={lrcContent}
-                aspectRatio={aspectRatio}
-                watermarkText={watermarkText}
-                onTimeUpdate={setCurrentTime}
-              />
+          <div className="space-y-6">
+            <KaraokePlayer
+              video={video}
+              videoRef={videoRef}
+              streamSrc={resolveBackendUrl(video.streamUrl)}
+              semitones={semitones}
+              tempo={tempo}
+              useVocalRemoved={useVocalRemoved}
+              isDecodingAudio={isDecoding}
+              detectedKey={detectedKey}
+              lrcContent={lrcContent}
+              aspectRatio={aspectRatio}
+              watermark={watermark}
+              background={background}
+              lyricStyle={lyricStyle}
+              onTimeUpdate={setCurrentTime}
+            />
 
-              <KaraokeCreatorPanel
-                video={video}
-                demucsAvailable={demucsAvailable}
-                audioSeparatorAvailable={audioSeparatorAvailable}
-                whisperAvailable={whisperAvailable}
-                useVocalRemoved={useVocalRemoved}
-                onToggleVocalRemoved={setUseVocalRemoved}
-                onBeatReady={handleBeatReady}
-                lrcContent={lrcContent}
-                onLrcChange={setLrcContent}
-              />
-            </div>
-
-            {/* Right Column: Tone Controls + Mic Detector + Export */}
-            <div className="lg:col-span-5 space-y-6">
-              <ToneControlPanel
-                semitones={semitones}
-                onSemitonesChange={setSemitones}
-                tempo={tempo}
-                onTempoChange={setTempo}
-                volume={volume}
-                onVolumeChange={setVolume}
-                trimStart={trimStart}
-                trimEnd={trimEnd}
-                duration={video.duration}
-                currentTime={currentTime}
-                onTrimChange={(s, e) => {
-                  setTrimStart(s);
-                  setTrimEnd(e);
+            {/* Feature tabs. Every panel stays mounted (just hidden) so running jobs and mic state survive tab switches. */}
+            <div>
+              <div
+                role="tablist"
+                aria-label="Chức năng"
+                className="flex gap-1 overflow-x-auto border-b border-[#312E81]/60"
+                onKeyDown={(e) => {
+                  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+                  const i = TABS.findIndex((t) => t.id === activeTab);
+                  const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length];
+                  setActiveTab(next.id);
+                  document.getElementById(`tab-${next.id}`)?.focus();
                 }}
-              />
+              >
+                {TABS.map(({ id, label, Icon }) => {
+                  const selected = activeTab === id;
+                  return (
+                    <button
+                      key={id}
+                      id={`tab-${id}`}
+                      role="tab"
+                      type="button"
+                      aria-selected={selected}
+                      aria-controls={`panel-${id}`}
+                      tabIndex={selected ? 0 : -1}
+                      onClick={() => setActiveTab(id)}
+                      className={`shrink-0 px-4 h-11 text-sm font-medium flex items-center gap-2 border-b-2 -mb-px transition cursor-pointer ${
+                        selected
+                          ? 'border-[#22C55E] text-[#F8FAFC]'
+                          : 'border-transparent text-[#94A3B8] hover:text-[#F8FAFC]'
+                      }`}
+                    >
+                      <Icon className={`w-4 h-4 ${selected ? 'text-[#22C55E]' : ''}`} />
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
 
-              <MicPitchDetector
-                detectedKey={detectedKey}
-                savedProfile={savedProfile}
-                onSaveProfile={async (p) => {
-                  const saved = await saveVocalProfile(p);
-                  setSavedProfile(saved);
-                }}
-                onApplySuggestedTone={setSemitones}
-                coverRecorder={coverRecorder}
-              />
+              <div className="pt-6">
+                <div
+                  role="tabpanel"
+                  id="panel-tone"
+                  aria-labelledby="tab-tone"
+                  hidden={activeTab !== 'tone'}
+                  className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start"
+                >
+                  <ToneControlPanel
+                    semitones={semitones}
+                    onSemitonesChange={setSemitones}
+                    tempo={tempo}
+                    onTempoChange={setTempo}
+                    volume={volume}
+                    onVolumeChange={setVolume}
+                    trimStart={trimStart}
+                    trimEnd={trimEnd}
+                    duration={video.duration}
+                    currentTime={currentTime}
+                    onTrimChange={(s, e) => {
+                      setTrimStart(s);
+                      setTrimEnd(e);
+                    }}
+                  />
+                  <MicPitchDetector
+                    detectedKey={detectedKey}
+                    savedProfile={savedProfile}
+                    onSaveProfile={async (p) => {
+                      const saved = await saveVocalProfile(p);
+                      setSavedProfile(saved);
+                    }}
+                    onApplySuggestedTone={setSemitones}
+                    coverRecorder={coverRecorder}
+                  />
+                </div>
 
-              <ExportPanel
-                video={video}
-                semitones={semitones}
-                tempo={tempo}
-                trimStart={trimStart}
-                trimEnd={trimEnd}
-                useVocalRemoved={useVocalRemoved}
-                lrcContent={lrcContent}
-                aspectRatio={aspectRatio}
-                onAspectRatioChange={setAspectRatio}
-                watermarkText={watermarkText}
-                onWatermarkChange={setWatermarkText}
-                coverAudioFilename={coverRecorder.uploadedFilename}
-              />
+                <div
+                  role="tabpanel"
+                  id="panel-beat"
+                  aria-labelledby="tab-beat"
+                  hidden={activeTab !== 'beat'}
+                  className="w-full"
+                >
+                  <KaraokeCreatorPanel
+                    video={video}
+                    demucsAvailable={demucsAvailable}
+                    audioSeparatorAvailable={audioSeparatorAvailable}
+                    whisperAvailable={whisperAvailable}
+                    useVocalRemoved={useVocalRemoved}
+                    onToggleVocalRemoved={setUseVocalRemoved}
+                    onBeatReady={handleBeatReady}
+                    lrcContent={lrcContent}
+                    onLrcChange={setLrcContent}
+                  />
+                </div>
+
+                <div
+                  role="tabpanel"
+                  id="panel-lyrics"
+                  aria-labelledby="tab-lyrics"
+                  hidden={activeTab !== 'lyrics'}
+                  className="w-full"
+                >
+                  <LyricStylePanel style={lyricStyle} onChange={setLyricStyle} />
+                </div>
+
+                <div
+                  role="tabpanel"
+                  id="panel-watermark"
+                  aria-labelledby="tab-watermark"
+                  hidden={activeTab !== 'watermark'}
+                  className="w-full"
+                >
+                  <WatermarkPanel style={watermark} onChange={setWatermark} aspectRatio={aspectRatio} />
+                </div>
+
+                <div
+                  role="tabpanel"
+                  id="panel-export"
+                  aria-labelledby="tab-export"
+                  hidden={activeTab !== 'export'}
+                  className="w-full"
+                >
+                  <ExportPanel
+                    video={video}
+                    semitones={semitones}
+                    tempo={tempo}
+                    trimStart={trimStart}
+                    trimEnd={trimEnd}
+                    useVocalRemoved={useVocalRemoved}
+                    lrcContent={lrcContent}
+                    aspectRatio={aspectRatio}
+                    onAspectRatioChange={setAspectRatio}
+                    watermark={watermark}
+                    background={background}
+                    onBackgroundChange={setBackground}
+                    lyricStyle={lyricStyle}
+                    coverAudioFilename={coverRecorder.uploadedFilename}
+                  />
+                </div>
+              </div>
             </div>
           </div>
         )}
