@@ -1,0 +1,62 @@
+name: Build Desktop Apps (Win / Linux / macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+          - os: ubuntu-latest
+            platform: linux
+          - os: macos-latest
+            platform: mac
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          npm install
+          npm --prefix backend install
+          npm --prefix frontend install
+          npm --prefix desktop install
+
+      - name: Build backend and frontend static export
+        run: |
+          npm --prefix backend run build
+          npm --prefix frontend run build:desktop
+          npm --prefix desktop run build
+          npm --prefix backend prune --omit=dev
+          node -e "require('fs').rmSync('backend/node_modules/karaoke-maker', { recursive: true, force: true })"
+
+      - name: Package desktop app (${{ matrix.platform }})
+        working-directory: desktop
+        run: npx electron-builder --config electron-builder.yml --${{ matrix.platform }} --publish never
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: karaoke-maker-${{ matrix.platform }}
+          path: |
+            desktop/release/*.exe
+            desktop/release/*.AppImage
+            desktop/release/*.deb
+            desktop/release/*.dmg
+            desktop/release/*.zip
+          if-no-files-found: error

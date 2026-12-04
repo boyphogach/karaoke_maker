@@ -13,6 +13,7 @@ import {
   BACKGROUNDS_DIR,
   LOGOS_DIR,
   ensureStorageDirs,
+  getFfmpegPath,
   updateHistoryTone,
 } from './storage.service.js';
 import { getCachedVideo } from './youtube.service.js';
@@ -283,7 +284,7 @@ async function runFfmpegExport(
     });
 
     await new Promise<void>((resolve, reject) => {
-      const proc = spawn('ffmpeg', args, { windowsHide: true });
+      const proc = spawn(getFfmpegPath(), args, { windowsHide: true });
       let stderrTail = '';
 
       proc.stderr.on('data', (chunk) => {

@@ -1,6 +1,8 @@
 node_modules/
 .next/
 dist/
+frontend/out/
+desktop/release/
 backend/storage/
 backend/bin/
 *.log

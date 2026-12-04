@@ -5,9 +5,13 @@ import type YTDlpWrapClass from 'yt-dlp-wrap';
 import { VideoInfo } from '../types/index.js';
 import {
   BIN_DIR,
+  BUNDLED_BIN_DIR,
   DOWNLOADS_DIR,
   STEMS_DIR,
+  YOUTUBE_COOKIES_FILE,
   ensureStorageDirs,
+  getFfmpegPath,
+  getYoutubeAuthSettings,
   upsertHistoryItem,
 } from './storage.service.js';
 
@@ -16,10 +20,9 @@ const YTDlpWrapModule = require('yt-dlp-wrap');
 const YTDlpWrap: typeof YTDlpWrapClass.default =
   YTDlpWrapModule.default || YTDlpWrapModule;
 
-const YTDLP_BIN_PATH = path.join(
-  BIN_DIR,
-  process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp'
-);
+const YTDLP_EXE_NAME = process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp';
+const YTDLP_BIN_PATH = path.join(BIN_DIR, YTDLP_EXE_NAME);
+const BUNDLED_YTDLP_BIN_PATH = path.join(BUNDLED_BIN_DIR, YTDLP_EXE_NAME);
 
 let ytDlpInstance: InstanceType<typeof YTDlpWrap> | null = null;
 const videoCache = new Map<string, VideoInfo>();
@@ -50,9 +53,17 @@ async function getYtDlp(): Promise<InstanceType<typeof YTDlpWrap>> {
   if (ytDlpInstance) return ytDlpInstance;
 
   if (!fs.existsSync(YTDLP_BIN_PATH)) {
-    console.log('[yt-dlp] Binary not found, downloading latest release...');
-    await YTDlpWrap.downloadFromGithub(YTDLP_BIN_PATH);
-    console.log('[yt-dlp] Downloaded to', YTDLP_BIN_PATH);
+    if (fs.existsSync(BUNDLED_YTDLP_BIN_PATH)) {
+      fs.copyFileSync(BUNDLED_YTDLP_BIN_PATH, YTDLP_BIN_PATH);
+    } else {
+      console.log('[yt-dlp] Binary not found, downloading latest release...');
+      await YTDlpWrap.downloadFromGithub(YTDLP_BIN_PATH);
+      console.log('[yt-dlp] Downloaded to', YTDLP_BIN_PATH);
+    }
+  }
+
+  if (process.platform !== 'win32' && fs.existsSync(YTDLP_BIN_PATH)) {
+    fs.chmodSync(YTDLP_BIN_PATH, 0o755);
   }
 
   ytDlpInstance = new YTDlpWrap(YTDLP_BIN_PATH);
@@ -98,6 +109,48 @@ export function getCachedVideo(videoId: string): VideoInfo | null {
   return null;
 }
 
+function buildYtDlpCommonArgs(): string[] {
+  const args: string[] = [];
+
+  const ffmpegPath = getFfmpegPath();
+  if (path.isAbsolute(ffmpegPath) && fs.existsSync(ffmpegPath)) {
+    args.push('--ffmpeg-location', path.dirname(ffmpegPath));
+  }
+
+  const denoExe = path.join(BIN_DIR, process.platform === 'win32' ? 'deno.exe' : 'deno');
+  if (fs.existsSync(denoExe)) {
+    args.push('--js-runtimes', `deno:${denoExe}`, '--remote-components', 'ejs:github');
+  } else if (!process.versions.electron) {
+    args.push('--js-runtimes', `node:${process.execPath}`, '--remote-components', 'ejs:github');
+  } else {
+    args.push('--js-runtimes', 'node', '--remote-components', 'ejs:github');
+  }
+
+  const auth = getYoutubeAuthSettings();
+  if (auth.mode === 'browser' && auth.browser) {
+    args.push('--cookies-from-browser', auth.browser);
+  } else if (auth.mode === 'cookies_file' && fs.existsSync(YOUTUBE_COOKIES_FILE)) {
+    args.push('--cookies', YOUTUBE_COOKIES_FILE);
+  }
+
+  return args;
+}
+
+function formatYtDlpError(err: unknown): Error {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/could not copy .* cookie database|dpapi|app-bound/i.test(raw)) {
+    return new Error(
+      'Không thể đọc trực tiếp cookie từ Chrome/Edge vì trình duyệt đang chạy nền hoặc mã hoá cookie trên Windows. Hãy mở mục "Môi trường" và dùng nút "Đăng nhập YouTube trong App" hoặc dán file cookies.txt.'
+    );
+  }
+  if (/sign in to confirm|not a bot|cookies-from-browser/i.test(raw)) {
+    return new Error(
+      'YouTube yêu cầu xác thực tài khoản (Sign in to confirm you’re not a bot). Hãy mở mục "Môi trường" ở góc trên để đăng nhập YouTube hoặc nạp file cookies.txt.'
+    );
+  }
+  return err instanceof Error ? err : new Error(raw);
+}
+
 export async function loadYoutubeVideo(url: string): Promise<VideoInfo> {
   const videoId = extractYoutubeId(url);
   if (!videoId) {
@@ -121,12 +174,20 @@ export async function loadYoutubeVideo(url: string): Promise<VideoInfo> {
   }
 
   const ytDlp = await getYtDlp();
-  const rawJson = await ytDlp.execPromise([
-    url,
-    '--dump-json',
-    '--no-playlist',
-    '--no-warnings',
-  ]);
+  const commonArgs = buildYtDlpCommonArgs();
+
+  let rawJson = '';
+  try {
+    rawJson = await ytDlp.execPromise([
+      url,
+      '--dump-json',
+      '--no-playlist',
+      '--no-warnings',
+      ...commonArgs,
+    ]);
+  } catch (err) {
+    throw formatYtDlpError(err);
+  }
   const meta = JSON.parse(rawJson) as {
     id: string;
     title?: string;
@@ -138,17 +199,22 @@ export async function loadYoutubeVideo(url: string): Promise<VideoInfo> {
 
   const outputPath = path.join(DOWNLOADS_DIR, `${videoId}.mp4`);
   if (!fs.existsSync(outputPath)) {
-    await ytDlp.execPromise([
-      url,
-      '--no-playlist',
-      '--no-warnings',
-      '-f',
-      'bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/best[ext=mp4]/best',
-      '--merge-output-format',
-      'mp4',
-      '-o',
-      outputPath,
-    ]);
+    try {
+      await ytDlp.execPromise([
+        url,
+        '--no-playlist',
+        '--no-warnings',
+        ...commonArgs,
+        '-f',
+        'bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/best[ext=mp4]/best',
+        '--merge-output-format',
+        'mp4',
+        '-o',
+        outputPath,
+      ]);
+    } catch (err) {
+      throw formatYtDlpError(err);
+    }
   }
 
   if (!fs.existsSync(outputPath)) {

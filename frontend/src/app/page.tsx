@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, Mic2, Music4, PlayCircle, Sliders, Stamp, Type, Wand2 } from 'lucide-react';
+import { Download, Mic2, Music4, PlayCircle, Sliders, Stamp, Type, Wand2, Wrench } from 'lucide-react';
 import { ExportPanel } from '@/components/ExportPanel';
 import { DEFAULT_BACKGROUND, type BackgroundState } from '@/lib/background';
 import { KaraokeCreatorPanel } from '@/components/KaraokeCreatorPanel';
@@ -9,6 +9,7 @@ import { KaraokePlayer } from '@/components/KaraokePlayer';
 import { MicPitchDetector } from '@/components/MicPitchDetector';
 import { ToneControlPanel } from '@/components/ToneControlPanel';
 import { UrlInputBar } from '@/components/UrlInputBar';
+import { SetupWizardModal } from '@/components/SetupWizardModal';
 import { useCoverRecorder } from '@/hooks/useCoverRecorder';
 import { usePitchShifter } from '@/hooks/usePitchShifter';
 import { LyricStylePanel } from '@/components/LyricStylePanel';
@@ -28,6 +29,7 @@ import {
 import type { DetectedKey } from '@/lib/music';
 import {
   fetchHistory,
+  fetchSetupStatus,
   fetchSongKey,
   fetchVocalProfile,
   getAiStatus,
@@ -35,7 +37,7 @@ import {
   resolveBackendUrl,
   saveVocalProfile,
 } from '@/lib/api';
-import type { LoadedVideo, SongHistoryItem, VocalProfile } from '@/types';
+import type { LoadedVideo, SetupStatus, SongHistoryItem, VocalProfile } from '@/types';
 
 type TabId = 'tone' | 'beat' | 'lyrics' | 'watermark' | 'export';
 
@@ -90,6 +92,8 @@ export default function HomePage() {
   const [demucsAvailable, setDemucsAvailable] = useState(false);
   const [audioSeparatorAvailable, setAudioSeparatorAvailable] = useState(false);
   const [whisperAvailable, setWhisperAvailable] = useState(false);
+  const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
+  const [setupOpen, setSetupOpen] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const coverRecorder = useCoverRecorder();
@@ -102,6 +106,14 @@ export default function HomePage() {
         setDemucsAvailable(res.demucsAvailable);
         setAudioSeparatorAvailable(res.audioSeparatorAvailable);
         setWhisperAvailable(res.whisperAvailable);
+      })
+      .catch(() => {});
+    void fetchSetupStatus()
+      .then((res) => {
+        setSetupStatus(res);
+        if (!res.coreReady) {
+          setSetupOpen(true);
+        }
       })
       .catch(() => {});
   }, []);
@@ -207,6 +219,21 @@ export default function HomePage() {
                 handleLoadUrl(item.youtubeUrl, item.lastSemitones, item.lastTempo)
               }
             />
+            <button
+              type="button"
+              onClick={() => setSetupOpen(true)}
+              title="Cài đặt môi trường & gói cần thiết"
+              className="relative shrink-0 h-10 px-3 rounded-xl bg-[#1B1B30] border border-[#312E81] hover:border-[#4338CA] text-[#F8FAFC] flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Wrench className="w-4 h-4 text-[#22C55E]" />
+              <span className="hidden md:inline text-xs font-medium">Môi trường</span>
+              {setupStatus && !setupStatus.coreReady && (
+                <span
+                  className="w-2 h-2 rounded-full bg-[#F59E0B]"
+                  aria-label="Thiếu công cụ lõi"
+                />
+              )}
+            </button>
           </div>
         </div>
       </header>
@@ -421,6 +448,18 @@ export default function HomePage() {
           </div>
         )}
       </main>
+
+      <SetupWizardModal
+        open={setupOpen}
+        status={setupStatus}
+        onClose={() => setSetupOpen(false)}
+        onStatusUpdated={(next) => {
+          setSetupStatus(next);
+          setDemucsAvailable(next.items.demucs.installed);
+          setAudioSeparatorAvailable(next.items.audioSeparator.installed);
+          setWhisperAvailable(next.items.whisper.installed);
+        }}
+      />
     </div>
   );
 }

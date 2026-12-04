@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as opentype from 'opentype.js';
 import { WatermarkStyle } from '../types/index.js';
+import { getFfprobePath } from './storage.service.js';
 
 export interface WatermarkPlan {
   /** ASS script drawing the text part, or null when there is no text */
@@ -21,7 +22,7 @@ function hexToAss(hex: string): string {
 export function probeVideoSize(filePath: string): Promise<{ width: number; height: number } | null> {
   return new Promise((resolve) => {
     const proc = spawn(
-      'ffprobe',
+      getFfprobePath(),
       ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', filePath],
       { windowsHide: true }
     );

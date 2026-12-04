@@ -2,8 +2,12 @@ import type {
   ExportOptionsPayload,
   LoadedVideo,
   LrclibResult,
+  SetupInstallOptions,
+  SetupJob,
+  SetupStatus,
   SongHistoryItem,
   VocalProfile,
+  YoutubeAuthSettings,
 } from '@/types';
 
 import type { DetectedKey } from '@/lib/music';
@@ -160,4 +164,42 @@ export async function uploadLogo(
   form.append('logo', file, name);
   const res = await fetch(`${API_BASE}/api/export/logo-upload`, { method: 'POST', body: form });
   return handleJson<{ filename: string; width: number; height: number }>(res);
+}
+
+export async function fetchSetupStatus(): Promise<SetupStatus> {
+  const res = await fetch(`${API_BASE}/api/setup/status`);
+  return handleJson<SetupStatus>(res);
+}
+
+export async function startSetupInstall(
+  options: SetupInstallOptions
+): Promise<{ job: SetupJob }> {
+  const res = await fetch(`${API_BASE}/api/setup/install`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+  });
+  return handleJson<{ job: SetupJob }>(res);
+}
+
+export function setupEventsUrl(jobId: string): string {
+  return `${API_BASE}/api/setup/jobs/${encodeURIComponent(jobId)}/events`;
+}
+
+export async function fetchYoutubeAuthSettings(): Promise<YoutubeAuthSettings> {
+  const res = await fetch(`${API_BASE}/api/setup/youtube-auth`);
+  return handleJson<YoutubeAuthSettings>(res);
+}
+
+export async function saveYoutubeAuthSettings(input: {
+  mode: 'none' | 'browser' | 'cookies_file';
+  browser?: string;
+  cookiesText?: string;
+}): Promise<YoutubeAuthSettings> {
+  const res = await fetch(`${API_BASE}/api/setup/youtube-auth`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return handleJson<YoutubeAuthSettings>(res);
 }

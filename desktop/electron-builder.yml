@@ -1,0 +1,78 @@
+appId: com.karaokemaker.studio
+productName: Karaoke Maker Studio
+copyright: Copyright © 2026 Karaoke Maker Studio
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - package.json
+
+extraResources:
+  - from: ../backend/dist
+    to: backend/dist
+  - from: ../backend/assets
+    to: backend/assets
+  - from: ../backend/scripts
+    to: backend/scripts
+  - from: ../backend/package.json
+    to: backend/package.json
+  - from: ../backend/node_modules
+    to: backend/node_modules
+    filter:
+      - "**/*"
+      - "!karaoke-maker"
+      - "!karaoke-maker/**"
+  - from: ../frontend/out
+    to: frontend-out
+
+asar: true
+
+win:
+  signAndEditExecutable: false
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: "${productName}-${version}-win-${arch}.${ext}"
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+
+linux:
+  category: AudioVideo
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+  artifactName: "${productName}-${version}-linux-${arch}.${ext}"
+
+mac:
+  category: public.app-category.music
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: "Karaoke Maker Studio cần quyền Micro để dò tông giọng và thu âm Cover."
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+  artifactName: "${productName}-${version}-mac-${arch}.${ext}"

@@ -93,3 +93,50 @@ export interface JobProgressEvent {
   lrcContent?: string;
   error?: string;
 }
+
+export interface SetupStatus {
+  platform: string;
+  arch: string;
+  coreReady: boolean;
+  hasNvidiaGpu: boolean;
+  pythonPath: string;
+  items: {
+    ffmpeg: { installed: boolean; path: string; hasRubberband: boolean; hasLibass: boolean };
+    ffprobe: { installed: boolean; path: string };
+    ytDlp: { installed: boolean; path: string };
+    deno: { installed: boolean; path: string };
+    uv: { installed: boolean; path: string };
+    python: { installed: boolean; path: string };
+    whisper: { installed: boolean };
+    librosa: { installed: boolean };
+    demucs: { installed: boolean };
+    audioSeparator: { installed: boolean };
+  };
+}
+
+export interface SetupInstallOptions {
+  installFfmpeg?: boolean;
+  installYtDlp?: boolean;
+  updateYtDlp?: boolean;
+  installAiCore?: boolean;
+  installDemucs?: boolean;
+  installMdx?: boolean;
+  useCuda?: boolean;
+}
+
+export interface SetupJob {
+  id: string;
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  progress: number;
+  currentStep: string;
+  message: string;
+  logs: string[];
+  error?: string;
+  createdAt: number;
+}
+
+export interface YoutubeAuthSettings {
+  mode: 'none' | 'browser' | 'cookies_file';
+  browser?: string;
+  hasCookiesFile?: boolean;
+}

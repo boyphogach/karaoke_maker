@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:desktop": "node -e \"process.env.DESKTOP_BUILD='1'; require('child_process').execSync('npx next build', { stdio: 'inherit' })\"",
     "start": "next start",
     "lint": "eslint"
   },

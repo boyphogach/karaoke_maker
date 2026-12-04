@@ -4,7 +4,14 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { nanoid } from 'nanoid';
 import { StemJob, TranscribeJob } from '../types/index.js';
-import { STEMS_DIR, ensureStorageDirs } from './storage.service.js';
+import {
+  AI_VENV_DIR,
+  APP_RESOURCES_DIR,
+  SCRIPTS_DIR,
+  STEMS_DIR,
+  ensureStorageDirs,
+  getFfmpegPath,
+} from './storage.service.js';
 import { getCachedVideo } from './youtube.service.js';
 
 const stemJobs = new Map<string, StemJob>();
@@ -29,21 +36,25 @@ function updateStemJob(jobId: string, patch: Partial<StemJob>): void {
   stemEvents.emit(`job:${jobId}`, next);
 }
 
-// Where the AI libraries live: PYTHON_BIN, else a .venv next to the project or the backend, else PATH
-function findPython(): string {
+// Where the AI libraries live: PYTHON_BIN, desktop AI_VENV_DIR, a .venv next to the project/resources, else PATH
+export function getPythonPath(): string {
   const fromEnv = process.env.PYTHON_BIN?.trim();
   if (fromEnv) return fromEnv;
 
   const exe = process.platform === 'win32' ? path.join('Scripts', 'python.exe') : path.join('bin', 'python');
-  for (const base of [path.resolve(process.cwd(), '..'), path.resolve(process.cwd(), '..', '..')]) {
+  const desktopVenv = path.join(AI_VENV_DIR, exe);
+  if (fs.existsSync(desktopVenv)) return desktopVenv;
+
+  for (const base of [
+    path.resolve(process.cwd(), '..'),
+    path.resolve(process.cwd(), '..', '..'),
+    path.resolve(APP_RESOURCES_DIR, '..'),
+  ]) {
     const candidate = path.join(base, '.venv', exe);
     if (fs.existsSync(candidate)) return candidate;
   }
-  return 'python';
+  return process.platform === 'win32' ? 'python' : 'python3';
 }
-
-const PYTHON = findPython();
-console.log(`[python] using ${PYTHON}`);
 
 function runProcess(cmd: string, args: string[]): Promise<{ code: number; stderr: string }> {
   return new Promise((resolve) => {
@@ -62,17 +73,17 @@ function runProcess(cmd: string, args: string[]): Promise<{ code: number; stderr
 }
 
 export async function checkDemucsAvailable(): Promise<boolean> {
-  const res = await runProcess(PYTHON, ['-m', 'demucs', '--help']);
+  const res = await runProcess(getPythonPath(), ['-m', 'demucs', '--help']);
   return res.code === 0;
 }
 
 export async function checkAudioSeparatorAvailable(): Promise<boolean> {
-  const res = await runProcess(PYTHON, ['-c', 'import audio_separator']);
+  const res = await runProcess(getPythonPath(), ['-c', 'import audio_separator']);
   return res.code === 0;
 }
 
 export async function checkWhisperAvailable(): Promise<boolean> {
-  const res = await runProcess(PYTHON, ['-c', 'import whisper']);
+  const res = await runProcess(getPythonPath(), ['-c', 'import whisper']);
   return res.code === 0;
 }
 
@@ -113,16 +124,16 @@ async function processDetectKey(videoId: string): Promise<SongKeyResult> {
   fs.mkdirSync(outDir, { recursive: true });
   const wav = path.join(outDir, 'key_input.wav');
   try {
-    const extractRes = await runProcess('ffmpeg', [
+    const extractRes = await runProcess(getFfmpegPath(), [
       '-y', '-i', video.filePath, '-vn', '-ac', '1', '-ar', '22050', '-t', '240', wav,
     ]);
     if (extractRes.code !== 0 || !fs.existsSync(wav)) {
       throw new Error('Không thể trích xuất audio để dò tone.');
     }
 
-    const scriptPath = path.resolve(process.cwd(), 'scripts', 'detect_key.py');
+    const scriptPath = path.join(SCRIPTS_DIR, 'detect_key.py');
     const stdout = await new Promise<string>((resolve, reject) => {
-      const proc = spawn(PYTHON, [scriptPath, wav], {
+      const proc = spawn(getPythonPath(), [scriptPath, wav], {
         windowsHide: true,
         env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
       });
@@ -217,7 +228,7 @@ async function processVocalRemoval(
     });
 
     const rawWav = path.join(outDir, 'source.wav');
-    const extractRes = await runProcess('ffmpeg', [
+    const extractRes = await runProcess(getFfmpegPath(), [
       '-y',
       '-i',
       videoPath,
@@ -244,10 +255,10 @@ async function processVocalRemoval(
 
     const scriptFile =
       engine === 'mdx' ? 'separate_vocals_mdx.py' : 'separate_vocals.py';
-    const scriptPath = path.resolve(process.cwd(), 'scripts', scriptFile);
+    const scriptPath = path.join(SCRIPTS_DIR, scriptFile);
     await new Promise<void>((resolve, reject) => {
       const proc = spawn(
-        PYTHON,
+        getPythonPath(),
         [scriptPath, rawWav, outDir],
         {
           windowsHide: true,
@@ -386,7 +397,7 @@ async function processTranscribe(
     });
 
     tempWav = path.join(outDir, 'transcribe_input.wav');
-    const extractRes = await runProcess('ffmpeg', [
+    const extractRes = await runProcess(getFfmpegPath(), [
       '-y',
       '-i',
       sourceInput,
@@ -406,7 +417,7 @@ async function processTranscribe(
     const safeModel = ['small', 'medium', 'turbo'].includes(modelSize)
       ? modelSize
       : 'small';
-    const scriptPath = path.resolve(process.cwd(), 'scripts', 'transcribe_lyrics.py');
+    const scriptPath = path.join(SCRIPTS_DIR, 'transcribe_lyrics.py');
     let refLyricsPath = '';
     if (promptHint.trim()) {
       refLyricsPath = path.join(outDir, 'ref_lyrics.txt');
@@ -419,7 +430,7 @@ async function processTranscribe(
       // Raw (un-normalised) vocals let the script find where singing really is
       if (refLyricsPath && isUsingSeparatedVocals) args.push(sourceInput);
       const proc = spawn(
-        PYTHON,
+        getPythonPath(),
         args,
         {
           windowsHide: true,
